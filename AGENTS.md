@@ -100,6 +100,41 @@ Server-, Cloud- oder Pro-Ausbaustufen dürfen diesen Pfad nicht verdrängen.
 9. README/V&V aktualisieren, wenn Anforderungen, Architektur, Risiken,
    Schnittstellen oder Abnahmekriterien geändert werden.
 
+### Erweiterte 5-Stufen-Methode für komplexere Änderungen
+
+Für komplexere Änderungen — etwa bei Concurrency, Architektur- oder
+State-Machine-Änderungen, Multi-Modul-Fixes sowie sicherheits- oder
+datenkritischen Umbauten — gilt verbindlich folgender 5-Stufen-Standard:
+
+1. **Formale Anforderung (Spec) inkl. Codefragmenten:** Spezifikation (z. B.
+   unter `docs/specs/<ticket>-<thema>.md`), code-verifiziert gegen den realen
+   Bestand.
+2. **Unbiased Open-Ended 5er-Schwarm-Spec-Validierung:** Fünf parallele
+   Read-Only-Reviewer (`gemini-4-hydrogen-high`), jeweils nur mit leichtem
+   Fokus-Bias auf unterschiedliche Softwarequalitätsmerkmale
+   (Korrektheit/Concurrency, Plattform/Lifecycle, Usability/Randfälle,
+   Sicherheit/Invarianten, Testbarkeit/TDD), aber vollständig open-ended mit
+   voller Meldefreiheit für alle Befunde.
+3. **Spec-Fixrunde:** Konsolidierte Einarbeitung aller validen Befunde in
+   Revision 2 der Spezifikation vor der ersten Produktcode-Zeile.
+4. **Strikte Funktionslevel-TDD-Implementierung (`Red -> Green -> Refactor`):**
+   Umsetzung durch klar abgegrenzte 1-Task-Subagenten (zuerst echte
+   fehlschlagende Tests belegen, danach minimale Implementierung, anschließend
+   volle Verifikation inkl. Lint, Build, Migrationsprüfung und Secret-Scan sowie
+   sauberer lokaler Commit ohne Push).
+5. **Unabhängige Open-Ended 5er-Schwarm-Commit-Überprüfung:** Erneute Prüfung
+   des fertigen Commits durch einen frischen 5er-Hydrogen-Schwarm nach demselben
+   Qualitätsmerkmal-Prinzip; bei validen Befunden folgt eine gezielte
+   TDD-Nachbesserung samt erneuter Verifikation.
+
+Ergänzende Orchestrierungs- und Tracker-Referenzen: Der komprimierte
+Projekt-Digest steht in `PFLICHTLEKTUERE.md` (Quellen-Manifest:
+`PFLICHTLEKTUERE-QUELLEN.json`), das Konversations- und Subagenten-Register in
+`Scratchpads.md`. Defect-Tracking läuft über das LMAA-Beads-Board im Workspace
+`defect_tracker_setup/staged_workspace` per explizitem `-w`-Flag über das
+read-only eingebundene CLI unter `..\Lambda` (`..\Lambda` bleibt strikt
+nur-lesend).
+
 ## Statusdefinitionen
 
 - `offen`: nicht begonnen.

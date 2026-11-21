@@ -35,3 +35,6 @@ android/**/build/
 Thumbs.db
 *.iml
 work/
+
+# Beads Defect-Tracker Workspace (isoliertes lokales .git + Embedded Dolt)
+defect_tracker_setup/staged_workspace/

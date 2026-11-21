@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "digest_path": "PFLICHTLEKTUERE.md",
+  "precedence_rule": "Bei Widersprüchen schlägt immer das Originaldokument den Digest.",
+  "allowed_roles": [
+    "policy",
+    "domain",
+    "task-index",
+    "security",
+    "runbook"
+  ],
+  "sources": [
+    {
+      "path": "AGENTS.md",
+      "role": "policy",
+      "sha256": "857750ba697a3e0bf509dee2af3c05ef7fe974837bc8c446464efab8a7314884",
+      "bytes": 40205
+    },
+    {
+      "path": "README.md",
+      "role": "runbook",
+      "sha256": "fbe275153def22dfaf70f83bd1513375f6dda7918f105764280987644eca9308",
+      "bytes": 34850
+    },
+    {
+      "path": "docs/anforderungs-vv.md",
+      "role": "task-index",
+      "sha256": "bdc3baeaf0117c08c1c320b937cd5cdc2a07730512b132321e34582585eb10b2",
+      "bytes": 21989
+    },
+    {
+      "path": "docs/verlauf-und-chat.md",
+      "role": "domain",
+      "sha256": "5fb90234b8240fccd7d14d8ac0f6c4fd4536e735a938700f9b4ea4e2773a7f2a",
+      "bytes": 8963
+    }
+  ]
+}
