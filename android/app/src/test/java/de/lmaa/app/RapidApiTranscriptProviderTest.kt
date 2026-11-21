@@ -1,8 +1,14 @@
 package de.lmaa.app
 
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,6 +125,48 @@ class RapidApiTranscriptProviderTest {
             } finally {
                 server.close()
             }
+        }
+    }
+
+    @Test
+    fun twoSeparateDefaultInstancesSerializeConcurrentFetchesViaSharedRequestMutex() = runBlocking {
+        val server = MockWebServer()
+        val inFlight = AtomicInteger(0)
+        val maxInFlight = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val active = inFlight.incrementAndGet()
+                maxInFlight.accumulateAndGet(active, ::maxOf)
+                try {
+                    Thread.sleep(250L)
+                    return jsonResponse("""{"video":"${request.url.queryParameter("videoId")}"}""")
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+            }
+        }
+        server.start()
+        try {
+            val endpoint = server.url("/youtube/transcript")
+            val providerA = RapidApiTranscriptProvider(
+                apiKey = "rapidapi-synthetic-not-real",
+                endpoint = endpoint,
+            )
+            val providerB = RapidApiTranscriptProvider(
+                apiKey = "rapidapi-synthetic-not-real",
+                endpoint = endpoint,
+            )
+
+            val results = listOf(
+                async(Dispatchers.Default) { providerA.fetch("ABCDEFGHIJK", listOf("de")) },
+                async(Dispatchers.Default) { providerB.fetch("LMNOPQRSTUV", listOf("en")) },
+            ).awaitAll()
+
+            assertTrue(results.all { it is TranscriptFetchResult.Success })
+            assertEquals(2, server.requestCount)
+            assertEquals(1, maxInFlight.get())
+        } finally {
+            server.close()
         }
     }
 

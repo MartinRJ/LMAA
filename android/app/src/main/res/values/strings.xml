@@ -66,6 +66,10 @@
     <string name="analysis_persisting">Briefing wird lokal gespeichert…</string>
     <string name="analysis_notification_channel">Laufende Briefing-Analysen</string>
     <string name="analysis_notification_title">LMAA erstellt ein Briefing</string>
+    <string name="active_analyses_title">Laufende Analysen (%1$d)</string>
+    <string name="analysis_running_background">Hintergrund · wird in der Historie gespeichert</string>
+    <string name="focused_question_button">Gezielte Frage</string>
+    <string name="dismiss">Schließen</string>
     <string name="cancel_analysis">Analyse abbrechen</string>
     <string name="analysis_error">Analyse fehlgeschlagen: %1$s</string>
     <string name="openai_key_missing">Bitte zuerst einen OpenAI API-Key speichern.</string>

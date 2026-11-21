@@ -33,6 +33,12 @@ internal class AnalysisJobRepository(
 ) {
     val current: Flow<AnalysisJob?> = dao.observeCurrent().map { it?.toModel() }
 
+    val active: Flow<List<AnalysisJob>> =
+        dao.observeActive().map { entities -> entities.map { it.toModel() } }
+
+    val unconsumedTerminal: Flow<List<AnalysisJob>> =
+        dao.observeUnconsumedTerminal().map { entities -> entities.map { it.toModel() } }
+
     suspend fun create(
         canonicalUrl: String,
         style: BriefingStyleSnapshot = DEFAULT_BRIEFING_STYLE,
@@ -81,8 +87,12 @@ internal class AnalysisJobRepository(
     suspend fun cancel(jobId: UUID): Boolean =
         dao.cancel(jobId.toString(), clock()) == 1
 
-    suspend fun consumeResult(jobId: UUID) {
-        dao.consumeResult(jobId.toString(), clock())
+    suspend fun consumeResult(jobId: UUID): Boolean =
+        dao.consumeResult(jobId.toString(), clock()) == 1
+
+    suspend fun consumeResults(jobIds: List<UUID>): Int {
+        if (jobIds.isEmpty()) return 0
+        return dao.consumeResults(jobIds.map(UUID::toString), clock())
     }
 
     private fun AnalysisJobEntity.toModel() = AnalysisJob(

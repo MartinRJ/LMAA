@@ -494,6 +494,27 @@ internal interface AnalysisJobDao {
     )
     fun observeCurrent(): Flow<AnalysisJobEntity?>
 
+    @Query(
+        """
+        SELECT *
+          FROM analysis_jobs
+         WHERE status IN ('ENQUEUED', 'RUNNING')
+         ORDER BY createdAtEpochMillis ASC, jobId ASC
+        """,
+    )
+    fun observeActive(): Flow<List<AnalysisJobEntity>>
+
+    @Query(
+        """
+        SELECT *
+          FROM analysis_jobs
+         WHERE status IN ('SUCCEEDED', 'FAILED')
+           AND resultConsumedAtEpochMillis IS NULL
+         ORDER BY updatedAtEpochMillis ASC, jobId ASC
+        """,
+    )
+    fun observeUnconsumedTerminal(): Flow<List<AnalysisJobEntity>>
+
     @Query("SELECT * FROM analysis_jobs WHERE jobId = :jobId")
     suspend fun find(jobId: String): AnalysisJobEntity?
 
@@ -547,11 +568,26 @@ internal interface AnalysisJobDao {
     @Query(
         """
         UPDATE analysis_jobs
-           SET resultConsumedAtEpochMillis = :consumedAt, updatedAtEpochMillis = :consumedAt
-         WHERE jobId = :jobId AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+           SET resultConsumedAtEpochMillis = :consumedAt,
+               updatedAtEpochMillis = :consumedAt
+         WHERE jobId = :jobId
+           AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+           AND resultConsumedAtEpochMillis IS NULL
         """,
     )
     suspend fun consumeResult(jobId: String, consumedAt: Long): Int
+
+    @Query(
+        """
+        UPDATE analysis_jobs
+           SET resultConsumedAtEpochMillis = :consumedAt,
+               updatedAtEpochMillis = :consumedAt
+         WHERE jobId IN (:jobIds)
+           AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+           AND resultConsumedAtEpochMillis IS NULL
+        """,
+    )
+    suspend fun consumeResults(jobIds: List<String>, consumedAt: Long): Int
 }
 
 @Database(

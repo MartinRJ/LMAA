@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -22,11 +24,13 @@ internal class RapidApiTranscriptProvider(
     private val client: OkHttpClient = ProviderHttpClient.shared,
     private val endpoint: HttpUrl? = null,
     private val onRequestFinished: suspend (success: Boolean, status: String) -> Unit = { _, _ -> },
+    private val requestMutex: Mutex = sharedRequestMutex,
 ) : TranscriptProvider {
     override suspend fun fetch(
         videoId: String,
         preferredLanguages: List<String>,
-    ): TranscriptFetchResult = withContext(Dispatchers.IO) {
+    ): TranscriptFetchResult = requestMutex.withLock {
+        withContext(Dispatchers.IO) {
         if (!VIDEO_ID_PATTERN.matches(videoId)) {
             return@withContext TranscriptFetchResult.Failure("INVALID_VIDEO_ID")
         }
@@ -89,6 +93,7 @@ internal class RapidApiTranscriptProvider(
             },
         )
         result
+        }
     }
 
     private fun buildRequest(context: TemplateContext): Request {
@@ -179,6 +184,7 @@ internal class RapidApiTranscriptProvider(
     )
 
     private companion object {
+        val sharedRequestMutex = Mutex()
         val VIDEO_ID_PATTERN = Regex("^[A-Za-z0-9_-]{11}$")
         val LANGUAGE_PATTERN = Regex("^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
         val ALLOWED_CONTENT_TYPES = setOf(

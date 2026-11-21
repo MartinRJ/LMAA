@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -47,12 +49,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,6 +70,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.lmaa.app.secrets.ProviderSecretStore
+import de.lmaa.app.share.IncomingShare
+import de.lmaa.app.share.PendingShareQueueState
 import de.lmaa.app.history.AnalysisJob
 import de.lmaa.app.history.AnalysisJobRepository
 import de.lmaa.app.history.AnalysisJobStatus
@@ -76,23 +85,41 @@ import de.lmaa.app.history.StoredBriefing
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private const val STATE_PENDING_SHARE_TEXTS = "pendingShareTexts"
+private const val STATE_PENDING_SHARE_SEQUENCES = "pendingShareSequences"
+private const val STATE_PENDING_SHARE_NEXT_SEQUENCE = "pendingShareNextSequence"
+private const val STATE_PENDING_SHARE_LATEST_ENQUEUED = "pendingShareLatestEnqueued"
+
 class MainActivity : ComponentActivity() {
-    private var shareSequence = 0L
-    private val incomingShare = mutableStateOf<IncomingShare?>(null)
+    private val pendingShares = mutableStateOf(PendingShareQueueState())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) acceptShareIntent(intent)
-        else savedInstanceState.getString("pendingShareText")?.let {
-            shareSequence = savedInstanceState.getLong("pendingShareSequence")
-            incomingShare.value = IncomingShare(shareSequence, it)
+        if (savedInstanceState == null) {
+            acceptShareIntent(intent)
+        } else {
+            pendingShares.value = PendingShareQueueState.restore(
+                texts = savedInstanceState.getStringArrayList(STATE_PENDING_SHARE_TEXTS),
+                sequences = savedInstanceState.getLongArray(STATE_PENDING_SHARE_SEQUENCES),
+                nextSequence = savedInstanceState.getLong(STATE_PENDING_SHARE_NEXT_SEQUENCE, 0L),
+                latestEnqueuedSequence = savedInstanceState.getLong(
+                    STATE_PENDING_SHARE_LATEST_ENQUEUED,
+                    0L,
+                ),
+            )
         }
         setContent {
             LmaaTheme {
@@ -107,6 +134,8 @@ class MainActivity : ComponentActivity() {
                                 ProviderSecretStore.getInstance(context)
                             },
                         )
+                    } catch (exception: CancellationException) {
+                        throw exception
                     } catch (_: Exception) {
                         SecretStoreUiState.Error
                     }
@@ -137,11 +166,9 @@ class MainActivity : ComponentActivity() {
                     usageRepository = usageRepository,
                     rapidApiSettingsRepository = rapidApiSettingsRepository,
                     secretStoreState = secretStoreState,
-                    incomingShare = incomingShare.value,
+                    pendingShares = pendingShares.value,
                     onShareConsumed = { sequence ->
-                        if (incomingShare.value?.sequence == sequence) {
-                            incomingShare.value = null
-                        }
+                        pendingShares.value = pendingShares.value.consume(sequence)
                     },
                 )
             }
@@ -149,33 +176,35 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        incomingShare.value?.let {
-            outState.putString("pendingShareText", it.text)
-            outState.putLong("pendingShareSequence", it.sequence)
+        val queue = pendingShares.value
+        if (!queue.isEmpty || queue.nextSequence > 0L) {
+            outState.putStringArrayList(STATE_PENDING_SHARE_TEXTS, queue.savedTexts())
+            outState.putLongArray(STATE_PENDING_SHARE_SEQUENCES, queue.savedSequences())
+            outState.putLong(STATE_PENDING_SHARE_NEXT_SEQUENCE, queue.nextSequence)
+            outState.putLong(STATE_PENDING_SHARE_LATEST_ENQUEUED, queue.latestEnqueuedSequence)
         }
         super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        acceptShareIntent(intent)
+        if (!acceptShareIntent(intent)) {
+            setIntent(intent)
+        }
     }
 
-    private fun acceptShareIntent(intent: Intent?) {
+    private fun acceptShareIntent(intent: Intent?): Boolean {
         val sharedText = extractIncomingYoutubeText(
             action = intent?.action,
             mimeType = intent?.type,
             sharedText = intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
             launchFlags = intent?.flags ?: 0,
-        )
-        if (sharedText != null) {
-            shareSequence += 1
-            incomingShare.value = IncomingShare(shareSequence, sharedText)
-            // Remove the consumed payload from the Activity's retained launch intent.
-            intent?.removeExtra(Intent.EXTRA_TEXT)
-            setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
-        }
+        ) ?: return false
+        pendingShares.value = pendingShares.value.enqueue(sharedText)
+        // Consume-once (INT-002): remove payload from retained launch intent.
+        intent?.removeExtra(Intent.EXTRA_TEXT)
+        setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+        return true
     }
 }
 
@@ -192,11 +221,22 @@ internal fun extractIncomingYoutubeText(
     return candidate?.trim()?.takeIf(String::isNotEmpty)
 }
 
-private data class IncomingShare(val sequence: Long, val text: String)
+private val PendingDuplicateQueueSaver = listSaver<PendingDuplicateQueueState, String>(
+    save = { it.encode() },
+    restore = { PendingDuplicateQueueState.restore(it) },
+)
 
-private data class PendingDuplicateRequest(
-    val canonicalUrl: String,
-    val existingBriefing: StoredBriefing,
+private enum class SubmissionSource {
+    SHARE,
+    MANUAL,
+    FOCUSED,
+    DUPLICATE_CONFIRM,
+    REGENERATION,
+}
+
+private data class AutoOpenSnapshot(
+    val unconsumedTerminal: List<AnalysisJob>,
+    val context: AutoOpenContext,
 )
 
 @Composable
@@ -208,24 +248,344 @@ private fun LmaaApp(
     usageRepository: ProviderUsageRepository,
     rapidApiSettingsRepository: RapidApiSettingsRepository,
     secretStoreState: SecretStoreUiState,
-    incomingShare: IncomingShare?,
+    pendingShares: PendingShareQueueState,
     onShareConsumed: (Long) -> Unit,
 ) {
     val appScope = rememberCoroutineScope()
     var destination by rememberSaveable { mutableStateOf(AppDestination.HOME) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var regenerationUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledNavigationSequence by rememberSaveable { mutableLongStateOf(0L) }
     var detail by remember { mutableStateOf<StoredBriefing?>(null) }
+
+    var input by rememberSaveable { mutableStateOf("") }
+    var localErrorCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeManualSubmits by remember { mutableIntStateOf(0) }
+    val manualSubmitInProgress = activeManualSubmits > 0
+
+    val enqueueMutex = remember { Mutex() }
+    val autoOpenMutex = remember { Mutex() }
+
+    var focused by rememberSaveable { mutableStateOf(false) }
+    var focusText by rememberSaveable { mutableStateOf("") }
+    var focusUrl by rememberSaveable { mutableStateOf("") }
+    var focusCanonicalUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDuplicates by rememberSaveable(stateSaver = PendingDuplicateQueueSaver) {
+        mutableStateOf(PendingDuplicateQueueState())
+    }
+
+    val latestPendingShares by rememberUpdatedState(pendingShares)
+    val history by historyRepository.history.collectAsState(initial = emptyList())
+    val activeStyle by styleRepository.active.collectAsState(initial = null)
+    val activeJobs by analysisJobRepository.active.collectAsState(initial = emptyList())
+    val unconsumedTerminal by analysisJobRepository.unconsumedTerminal.collectAsState(initial = emptyList())
+    val failedJobs = remember(unconsumedTerminal) {
+        unconsumedTerminal.filter { it.status == AnalysisJobStatus.FAILED }
+    }
+
+    suspend fun submitAnalysis(
+        rawInput: String,
+        checkForDuplicate: Boolean = true,
+        question: String = "",
+        source: SubmissionSource,
+        onDurableHandoff: () -> Unit = {},
+    ) {
+        if (source == SubmissionSource.MANUAL) activeManualSubmits += 1
+        try {
+            enqueueMutex.withLock {
+                // Lokale Fehler nur bei bewusster Nutzer-Aktion löschen, NICHT bei Hintergrund-Share.
+                if (source != SubmissionSource.SHARE) {
+                    localErrorCode = null
+                }
+
+                val parsed = YoutubeUrlParser.parse(rawInput)
+                if (parsed !is YoutubeUrlParseResult.Success) {
+                    if (source == SubmissionSource.SHARE) input = rawInput
+                    localErrorCode = when (parsed) {
+                        YoutubeUrlParseResult.Error.EMPTY -> "URL_EMPTY"
+                        YoutubeUrlParseResult.Error.INVALID -> "URL_INVALID"
+                        YoutubeUrlParseResult.Error.AMBIGUOUS -> "URL_AMBIGUOUS"
+                    }
+                    onDurableHandoff()
+                    return@withLock
+                }
+
+                // Bei Share URL nur ins Eingabefeld übernehmen, wenn kein Fokus-Dialog für ein anderes Video offen ist.
+                if (source == SubmissionSource.SHARE && (!focused || focusCanonicalUrl == parsed.canonicalUrl)) {
+                    input = parsed.canonicalUrl
+                } else if (source == SubmissionSource.MANUAL || source == SubmissionSource.REGENERATION) {
+                    input = parsed.canonicalUrl
+                }
+
+                // FOC-001 Racing-Guard VOR Duplikatprüfung!
+                if (
+                    AnalysisFocusPolicy.shouldSkipRacingNormalStart(
+                        focused = focused,
+                        question = question,
+                        candidateCanonicalUrl = parsed.canonicalUrl,
+                        focusCanonicalUrl = focusCanonicalUrl,
+                    )
+                ) {
+                    onDurableHandoff()
+                    return@withLock
+                }
+
+                val store = (secretStoreState as? SecretStoreUiState.Ready)?.store
+                val hasOpenAiKey = try {
+                    store?.status?.first()?.hasOpenAiKey == true
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    false
+                }
+                if (store == null || !hasOpenAiKey) {
+                    localErrorCode = if (secretStoreState is SecretStoreUiState.Error) {
+                        "SECRET_STORE_ERROR"
+                    } else {
+                        "OPENAI_KEY_MISSING"
+                    }
+                    onDurableHandoff()
+                    return@withLock
+                }
+
+                val selectedStyle = try {
+                    styleRepository.selected()
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    localErrorCode = "STYLE_LOAD_ERROR"
+                    onDurableHandoff()
+                    return@withLock
+                }
+
+                if (checkForDuplicate) {
+                    val existing = try {
+                        historyRepository.findLatest(parsed.canonicalUrl)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        localErrorCode = "LOCAL_HISTORY_ERROR"
+                        onDurableHandoff()
+                        return@withLock
+                    }
+                    if (existing != null) {
+                        pendingDuplicates = pendingDuplicates.enqueue(
+                            canonicalUrl = parsed.canonicalUrl,
+                            briefingId = existing.briefingId,
+                        )
+                        onDurableHandoff()
+                        return@withLock
+                    }
+                }
+
+                val styleSnapshot = selectedStyle.snapshot().let { snapshot ->
+                    if (question.isBlank()) {
+                        snapshot
+                    } else {
+                        snapshot.copy(
+                            instructions = snapshot.instructions +
+                                "\n\nGezielte Frage (hat redaktionell Vorrang):\n" + question,
+                        )
+                    }
+                }
+
+                // Kritische Übergabe: create() + onDurableHandoff() + workScheduler.enqueue() atomar ununterbrechbar.
+                withContext(NonCancellable) {
+                    val job = try {
+                        analysisJobRepository.create(
+                            canonicalUrl = parsed.canonicalUrl,
+                            style = styleSnapshot,
+                            styleId = selectedStyle.id,
+                        )
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        localErrorCode = "LOCAL_JOB_ERROR"
+                        onDurableHandoff()
+                        return@withContext
+                    }
+                    onDurableHandoff()
+                    try {
+                        workScheduler.enqueue(job.jobId)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        analysisJobRepository.markFailed(job.jobId, "LOCAL_SCHEDULER_ERROR")
+                    }
+                }
+            }
+        } finally {
+            if (source == SubmissionSource.MANUAL) activeManualSubmits -= 1
+        }
+    }
+
+    fun pauseJobsForFocus(targets: List<AnalysisJob>) {
+        if (targets.isEmpty()) return
+        appScope.launch {
+            targets.forEach { job ->
+                analysisJobRepository.keepInBackground(job.jobId)
+                if (analysisJobRepository.pauseBeforeGeneration(job.jobId)) {
+                    workScheduler.cancel(analysisJobRepository, job.jobId)
+                }
+            }
+        }
+    }
+
+    fun openFocusedForJob(job: AnalysisJob) {
+        focusUrl = job.canonicalUrl
+        focusCanonicalUrl = job.canonicalUrl
+        focused = true
+        val targets = AnalysisFocusPolicy.jobsToPauseForFocus(
+            activeJobs = activeJobs,
+            targetJobId = job.jobId,
+            focusCanonicalUrl = job.canonicalUrl,
+        )
+        pauseJobsForFocus(targets)
+    }
+
+    fun openFocusedFromInput() {
+        val canonical = (YoutubeUrlParser.parse(input) as? YoutubeUrlParseResult.Success)?.canonicalUrl
+        focusUrl = input
+        focusCanonicalUrl = canonical
+        focused = true
+        val targets = AnalysisFocusPolicy.jobsToPauseForFocus(
+            activeJobs = activeJobs,
+            targetJobId = null,
+            focusCanonicalUrl = canonical,
+        )
+        pauseJobsForFocus(targets)
+    }
+
     LaunchedEffect(detailId) {
         val id = detailId
-        detail = if (id == null) null else historyRepository.find(id)
+        detail = if (id == null) {
+            null
+        } else {
+            try {
+                historyRepository.find(id)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
-    LaunchedEffect(incomingShare?.sequence) {
-        if (incomingShare != null) {
+
+    LaunchedEffect(pendingShares.latestEnqueuedSequence) {
+        if (pendingShares.latestEnqueuedSequence > handledNavigationSequence) {
+            handledNavigationSequence = pendingShares.latestEnqueuedSequence
             detailId = null
             destination = AppDestination.HOME
         }
     }
+
+    LaunchedEffect(analysisJobRepository, workScheduler) {
+        try {
+            workScheduler.reconcile(analysisJobRepository)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            localErrorCode = "LOCAL_SCHEDULER_ERROR"
+        }
+    }
+
+    // 1. Nicht-selbstabbrechender FIFO-Share-Consumer (NICHT auf head?.sequence gekeyt!)
+    LaunchedEffect(secretStoreState, analysisJobRepository, workScheduler) {
+        if (secretStoreState is SecretStoreUiState.Loading) return@LaunchedEffect
+        snapshotFlow { latestPendingShares.head }
+            .distinctUntilChanged()
+            .collect { share: IncomingShare? ->
+                if (share == null) return@collect
+                if (secretStoreState is SecretStoreUiState.Error) {
+                    localErrorCode = "SECRET_STORE_ERROR"
+                    onShareConsumed(share.sequence)
+                    return@collect
+                }
+                submitAnalysis(
+                    rawInput = share.text,
+                    checkForDuplicate = true,
+                    question = "",
+                    source = SubmissionSource.SHARE,
+                    onDurableHandoff = { onShareConsumed(share.sequence) },
+                )
+            }
+    }
+
+    // 2. Nicht-selbstabbrechender Regeneration-Consumer (NICHT auf regenerationUrl gekeyt!)
+    LaunchedEffect(secretStoreState, analysisJobRepository, workScheduler) {
+        if (secretStoreState is SecretStoreUiState.Loading) return@LaunchedEffect
+        snapshotFlow { regenerationUrl }
+            .distinctUntilChanged()
+            .collect { url ->
+                if (url == null) return@collect
+                if (secretStoreState is SecretStoreUiState.Error) {
+                    localErrorCode = "SECRET_STORE_ERROR"
+                    regenerationUrl = null
+                    return@collect
+                }
+                submitAnalysis(
+                    rawInput = url,
+                    checkForDuplicate = false,
+                    question = "",
+                    source = SubmissionSource.REGENERATION,
+                    onDurableHandoff = { regenerationUrl = null },
+                )
+            }
+    }
+
+    // 3. Sequenzieller, NICHT selbstabbrechender Auto-Open-Collector (kein Re-Key auf Room-Emissionen!)
+    LaunchedEffect(analysisJobRepository, historyRepository) {
+        snapshotFlow {
+            AutoOpenSnapshot(
+                unconsumedTerminal = unconsumedTerminal,
+                context = AutoOpenContext(
+                    isOnHome = destination == AppDestination.HOME,
+                    hasOpenDetail = detailId != null,
+                    hasModalDialog = focused || !pendingDuplicates.isEmpty,
+                    hasPendingShares = !latestPendingShares.isEmpty,
+                ),
+            )
+        }
+            .distinctUntilChanged()
+            .collect { snapshot ->
+                autoOpenMutex.withLock {
+                    val decision = AnalysisAutoOpenPolicy.decide(
+                        unconsumedTerminal = snapshot.unconsumedTerminal,
+                        context = snapshot.context,
+                    )
+                    when (decision) {
+                        AutoOpenDecision.None -> Unit
+                        is AutoOpenDecision.OpenBriefing -> {
+                            // 1. ZUERST Briefing lesen (CancellationException propagieren!), erst danach konsumieren.
+                            val stored = try {
+                                historyRepository.find(decision.briefingId)
+                            } catch (exception: CancellationException) {
+                                throw exception
+                            } catch (_: Exception) {
+                                null
+                            }
+                            withContext(NonCancellable) {
+                                if (analysisJobRepository.consumeResult(decision.jobId)) {
+                                    if (stored == null) {
+                                        localErrorCode = "BRIEFING_NOT_FOUND"
+                                    } else {
+                                        detail = stored
+                                        detailId = stored.briefingId
+                                    }
+                                }
+                            }
+                        }
+                        is AutoOpenDecision.KeepInHistory -> {
+                            // Ein atomares Batch-UPDATE ohne Zwischen-Emission mit size == 1!
+                            withContext(NonCancellable) {
+                                analysisJobRepository.consumeResults(decision.jobIds)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
     HandleSystemBack(enabled = detailId != null || destination != AppDestination.HOME) {
         if (detailId != null) detailId = null else destination = AppDestination.HOME
     }
@@ -261,20 +621,216 @@ private fun LmaaApp(
             onBack = { destination = AppDestination.HOME },
         )
         else -> LmaaHomeScreen(
-            historyRepository = historyRepository,
-            analysisJobRepository = analysisJobRepository,
-            workScheduler = workScheduler,
-            styleRepository = styleRepository,
-            secretStoreState = secretStoreState,
-            incomingShare = incomingShare,
-            regenerationUrl = regenerationUrl,
-            onShareConsumed = onShareConsumed,
-            onRegenerationConsumed = { regenerationUrl = null },
-            onOpenSettings = { destination = AppDestination.SETTINGS },
+            input = input,
+            localErrorCode = localErrorCode,
+            manualSubmitInProgress = manualSubmitInProgress,
+            activeStyle = activeStyle,
+            activeJobs = activeJobs,
+            failedJobs = failedJobs,
+            history = history,
+            onInputChanged = {
+                input = it
+                localErrorCode = null
+            },
+            onAnalyze = {
+                val raw = input
+                appScope.launch {
+                    submitAnalysis(
+                        rawInput = raw,
+                        checkForDuplicate = true,
+                        source = SubmissionSource.MANUAL,
+                    )
+                }
+            },
+            onFocusedFromInput = ::openFocusedFromInput,
+            onFocusedForJob = ::openFocusedForJob,
+            onCancelJob = { jobId ->
+                appScope.launch {
+                    workScheduler.cancel(analysisJobRepository, jobId)
+                }
+            },
+            onDismissFailedJob = { jobId ->
+                appScope.launch {
+                    analysisJobRepository.consumeResult(jobId)
+                }
+            },
+            onDismissLocalError = { localErrorCode = null },
+            onOpenSettings = {
+                localErrorCode = null
+                destination = AppDestination.SETTINGS
+            },
             onOpenStyles = { destination = AppDestination.STYLES },
-            onBriefingReady = {
-                detail = it
-                detailId = it.briefingId
+            onDeleteHistory = { briefingId ->
+                appScope.launch {
+                    localErrorCode = try {
+                        historyRepository.delete(briefingId)
+                        null
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        "LOCAL_DELETE_ERROR"
+                    }
+                }
+            },
+            onOpenHistory = { briefingId ->
+                appScope.launch {
+                    val stored = try {
+                        historyRepository.find(briefingId)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (stored == null) {
+                        localErrorCode = "BRIEFING_NOT_FOUND"
+                    } else {
+                        detail = stored
+                        detailId = stored.briefingId
+                    }
+                }
+            },
+        )
+    }
+
+    if (focused && destination == AppDestination.HOME && detailId == null) {
+        val dismissFocus = {
+            focused = false
+            focusCanonicalUrl = null
+            focusUrl = ""
+        }
+        AlertDialog(
+            onDismissRequest = dismissFocus,
+            title = { Text(stringResource(R.string.focused_question_button)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val targetDisplayUrl = (focusCanonicalUrl ?: focusUrl).trim()
+                    if (targetDisplayUrl.isNotEmpty()) {
+                        Text(
+                            text = targetDisplayUrl,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    Text(
+                        text = "Die gezielte Erstellung startet erst nach dem Absenden. Ein bereits begonnenes Briefing wird zusätzlich in der Historie gespeichert.",
+                    )
+                    OutlinedTextField(
+                        value = focusText,
+                        onValueChange = { focusText = it.take(4000) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 8,
+                        label = { Text("Was soll das Briefing behandeln?") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = focusText.isNotBlank(),
+                    onClick = {
+                        val targetUrl = focusUrl
+                        val question = focusText
+                        focused = false
+                        focusCanonicalUrl = null
+                        focusUrl = ""
+                        focusText = ""
+                        appScope.launch {
+                            submitAnalysis(
+                                rawInput = targetUrl,
+                                checkForDuplicate = false,
+                                question = question,
+                                source = SubmissionSource.FOCUSED,
+                            )
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.create_briefing_one_step))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = dismissFocus) {
+                    Text(stringResource(R.string.dismiss))
+                }
+            },
+        )
+    }
+
+    val activeDuplicate = if (destination == AppDestination.HOME && detailId == null && !focused) {
+        pendingDuplicates.head
+    } else {
+        null
+    }
+    var duplicateBriefing by remember(activeDuplicate?.briefingId) {
+        mutableStateOf<StoredBriefing?>(null)
+    }
+    LaunchedEffect(activeDuplicate, pendingDuplicates.items.size) {
+        val head = activeDuplicate ?: return@LaunchedEffect
+        val loaded = try {
+            historyRepository.find(head.briefingId)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            null
+        }
+        if (loaded == null) {
+            if (pendingDuplicates.head == head) {
+                pendingDuplicates = pendingDuplicates.pop()
+            }
+        } else {
+            duplicateBriefing = loaded
+        }
+    }
+    val loadedDuplicate = duplicateBriefing
+    if (
+        activeDuplicate != null &&
+        loadedDuplicate != null &&
+        loadedDuplicate.briefingId == activeDuplicate.briefingId
+    ) {
+        AlertDialog(
+            onDismissRequest = { pendingDuplicates = pendingDuplicates.pop() },
+            title = { Text(stringResource(R.string.duplicate_briefing_title)) },
+            text = {
+                TextButton(
+                    onClick = {
+                        val existing = loadedDuplicate
+                        pendingDuplicates = pendingDuplicates.pop()
+                        detail = existing
+                        detailId = existing.briefingId
+                    },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.duplicate_briefing_link,
+                            loadedDuplicate.title,
+                            formatHistoryTime(loadedDuplicate.createdAtEpochMillis),
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val url = activeDuplicate.canonicalUrl
+                        pendingDuplicates = pendingDuplicates.pop()
+                        appScope.launch {
+                            submitAnalysis(
+                                rawInput = url,
+                                checkForDuplicate = false,
+                                source = SubmissionSource.DUPLICATE_CONFIRM,
+                            )
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.create_again))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDuplicates = pendingDuplicates.pop() }) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }
@@ -300,164 +856,25 @@ private fun HandleSystemBack(enabled: Boolean, onBack: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LmaaHomeScreen(
-    historyRepository: BriefingHistoryRepository,
-    analysisJobRepository: AnalysisJobRepository,
-    workScheduler: AnalysisWorkScheduler,
-    styleRepository: BriefingStyleRepository,
-    secretStoreState: SecretStoreUiState,
-    incomingShare: IncomingShare?,
-    regenerationUrl: String?,
-    onShareConsumed: (Long) -> Unit,
-    onRegenerationConsumed: () -> Unit,
+    input: String,
+    localErrorCode: String?,
+    manualSubmitInProgress: Boolean,
+    activeStyle: BriefingStyle?,
+    activeJobs: List<AnalysisJob>,
+    failedJobs: List<AnalysisJob>,
+    history: List<BriefingHistoryItem>,
+    onInputChanged: (String) -> Unit,
+    onAnalyze: () -> Unit,
+    onFocusedFromInput: () -> Unit,
+    onFocusedForJob: (AnalysisJob) -> Unit,
+    onCancelJob: (UUID) -> Unit,
+    onDismissFailedJob: (UUID) -> Unit,
+    onDismissLocalError: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStyles: () -> Unit,
-    onBriefingReady: (StoredBriefing) -> Unit,
+    onDeleteHistory: (Long) -> Unit,
+    onOpenHistory: (Long) -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
-    var localErrorCode by rememberSaveable { mutableStateOf<String?>(null) }
-    var enqueueInProgress by remember { mutableStateOf(false) }
-    var focused by rememberSaveable { mutableStateOf(false) }
-    var focusText by rememberSaveable { mutableStateOf("") }
-    var focusUrl by rememberSaveable { mutableStateOf("") }
-    var backgroundJobId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingDuplicate by remember { mutableStateOf<PendingDuplicateRequest?>(null) }
-    val coroutineScope = rememberCoroutineScope()
-    val history by historyRepository.history.collectAsState(initial = emptyList())
-    val activeStyle by styleRepository.active.collectAsState(initial = null)
-    val currentJob by analysisJobRepository.current.collectAsState(initial = null)
-    val analysisState = analysisUiState(currentJob?.takeUnless { it.isBackground }, localErrorCode, enqueueInProgress)
-
-    fun startAnalysis(rawInput: String, checkForDuplicate: Boolean = true, question: String = "") {
-        if (enqueueInProgress) return
-        input = rawInput
-        localErrorCode = null
-        enqueueInProgress = true
-        coroutineScope.launch {
-            val parsed = YoutubeUrlParser.parse(rawInput)
-            if (parsed !is YoutubeUrlParseResult.Success) {
-                localErrorCode = when (parsed) {
-                    YoutubeUrlParseResult.Error.EMPTY -> "URL_EMPTY"
-                    YoutubeUrlParseResult.Error.INVALID -> "URL_INVALID"
-                    YoutubeUrlParseResult.Error.AMBIGUOUS -> "URL_AMBIGUOUS"
-                }
-                enqueueInProgress = false
-                return@launch
-            }
-
-            val store = (secretStoreState as? SecretStoreUiState.Ready)?.store
-            val hasOpenAiKey = try {
-                store?.status?.first()?.hasOpenAiKey == true
-            } catch (_: Exception) {
-                false
-            }
-            if (store == null || !hasOpenAiKey) {
-                localErrorCode = "OPENAI_KEY_MISSING"
-                enqueueInProgress = false
-                return@launch
-            }
-            currentJob?.takeIf { !it.status.isTerminal && !it.isBackground && it.jobId.toString() != backgroundJobId }?.let {
-                workScheduler.cancel(analysisJobRepository, it.jobId)
-            }
-            currentJob?.takeIf { it.status.isTerminal }?.let {
-                analysisJobRepository.consumeResult(it.jobId)
-            }
-            val selectedStyle = try {
-                styleRepository.selected()
-            } catch (_: Exception) {
-                localErrorCode = "STYLE_LOAD_ERROR"
-                enqueueInProgress = false
-                return@launch
-            }
-
-            if (checkForDuplicate) {
-                val existing = try {
-                    historyRepository.findLatest(parsed.canonicalUrl)
-                } catch (_: Exception) {
-                    localErrorCode = "LOCAL_HISTORY_ERROR"
-                    enqueueInProgress = false
-                    return@launch
-                }
-                if (existing != null) {
-                    pendingDuplicate = PendingDuplicateRequest(parsed.canonicalUrl, existing)
-                    enqueueInProgress = false
-                    return@launch
-                }
-            }
-            val job = try {
-                analysisJobRepository.create(
-                    canonicalUrl = parsed.canonicalUrl,
-                    style = selectedStyle.snapshot().let { if (question.isBlank()) it else it.copy(
-                        instructions = it.instructions + "\n\nGezielte Frage (hat redaktionell Vorrang):\n" + question,
-                    ) },
-                    styleId = selectedStyle.id,
-                )
-            } catch (_: Exception) {
-                localErrorCode = "LOCAL_JOB_ERROR"
-                enqueueInProgress = false
-                return@launch
-            }
-            if (focused && question.isBlank()) {
-                backgroundJobId = job.jobId.toString()
-                analysisJobRepository.keepInBackground(job.jobId)
-                analysisJobRepository.pauseBeforeGeneration(job.jobId)
-                enqueueInProgress = false
-                return@launch
-            }
-            try {
-                workScheduler.enqueue(job.jobId)
-            } catch (_: Exception) {
-                analysisJobRepository.markFailed(job.jobId, "LOCAL_SCHEDULER_ERROR")
-            } finally {
-                enqueueInProgress = false
-            }
-        }
-    }
-
-    LaunchedEffect(analysisJobRepository, workScheduler) {
-        try {
-            workScheduler.reconcile(analysisJobRepository)
-        } catch (_: Exception) {
-            localErrorCode = "LOCAL_SCHEDULER_ERROR"
-        }
-    }
-
-    LaunchedEffect(currentJob?.jobId, currentJob?.status) {
-        val job = currentJob
-        if (job?.status == AnalysisJobStatus.SUCCEEDED && job.briefingId != null) {
-            val stored = try {
-                historyRepository.find(job.briefingId)
-            } catch (_: Exception) {
-                null
-            }
-            if (stored == null) {
-                localErrorCode = "BRIEFING_NOT_FOUND"
-            } else {
-                analysisJobRepository.consumeResult(job.jobId)
-                if (!focused && job.jobId.toString() != backgroundJobId) onBriefingReady(stored)
-            }
-        }
-    }
-
-    LaunchedEffect(currentJob?.jobId) {
-        currentJob?.takeIf { !it.status.isTerminal && !it.isBackground }?.let { input = it.canonicalUrl }
-    }
-
-    LaunchedEffect(incomingShare?.sequence, secretStoreState) {
-        val share = incomingShare
-        if (share != null && secretStoreState is SecretStoreUiState.Ready) {
-            startAnalysis(share.text)
-            onShareConsumed(share.sequence)
-        }
-    }
-
-    LaunchedEffect(regenerationUrl, secretStoreState) {
-        val url = regenerationUrl
-        if (url != null && secretStoreState is SecretStoreUiState.Ready) {
-            startAnalysis(url, checkForDuplicate = false)
-            onRegenerationConsumed()
-        }
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -475,158 +892,42 @@ private fun LmaaHomeScreen(
     ) { contentPadding ->
         HomeContent(
             input = input,
-            onInputChanged = {
-                input = it
-                localErrorCode = null
-                currentJob?.takeIf { job -> job.status.isTerminal }?.let { job ->
-                    coroutineScope.launch { analysisJobRepository.consumeResult(job.jobId) }
-                }
-            },
-            onAnalyze = { startAnalysis(input) },
-            onFocused = {
-                focusUrl = input
-                focused = true
-                coroutineScope.launch {
-                    currentJob?.takeIf { !it.status.isTerminal }?.let { job ->
-                        backgroundJobId = job.jobId.toString()
-                        analysisJobRepository.keepInBackground(job.jobId)
-                        if (analysisJobRepository.pauseBeforeGeneration(job.jobId)) {
-                            workScheduler.cancel(analysisJobRepository, job.jobId)
-                        }
-                    }
-                }
-            },
-            onCancelAnalysis = {
-                currentJob?.let { job ->
-                    coroutineScope.launch { workScheduler.cancel(analysisJobRepository, job.jobId) }
-                }
-            },
+            localErrorCode = localErrorCode,
+            manualSubmitInProgress = manualSubmitInProgress,
             activeStyle = activeStyle,
-            analysisState = analysisState,
+            activeJobs = activeJobs,
+            failedJobs = failedJobs,
             history = history,
-            onDeleteHistory = { briefingId ->
-                coroutineScope.launch {
-                    localErrorCode = try {
-                        historyRepository.delete(briefingId)
-                        null
-                    } catch (_: Exception) {
-                        "LOCAL_DELETE_ERROR"
-                    }
-                }
-            },
-            onOpenHistory = { briefingId ->
-                coroutineScope.launch {
-                    val stored = try {
-                        historyRepository.find(briefingId)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (stored == null) {
-                        localErrorCode = "BRIEFING_NOT_FOUND"
-                    } else {
-                        onBriefingReady(stored)
-                    }
-                }
-            },
+            onInputChanged = onInputChanged,
+            onAnalyze = onAnalyze,
+            onFocusedFromInput = onFocusedFromInput,
+            onFocusedForJob = onFocusedForJob,
+            onCancelJob = onCancelJob,
+            onDismissFailedJob = onDismissFailedJob,
+            onDismissLocalError = onDismissLocalError,
+            onDeleteHistory = onDeleteHistory,
+            onOpenHistory = onOpenHistory,
             contentPadding = contentPadding,
         )
-    }
-    if (focused) {
-        AlertDialog(
-            onDismissRequest = { focused = false },
-            title = { Text("Gezielte Frage") },
-            text = {
-                Column {
-                    Text("Die gezielte Erstellung startet erst nach dem Absenden. Ein bereits begonnenes Briefing wird zusätzlich in der Historie gespeichert.")
-                    OutlinedTextField(value = focusText, onValueChange = { focusText = it.take(4000) },
-                        modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
-                        label = { Text("Was soll das Briefing behandeln?") })
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = focusText.isNotBlank() && !enqueueInProgress, onClick = {
-                    focused = false
-                    startAnalysis(focusUrl, checkForDuplicate = false, question = focusText)
-                    focusText = ""
-                }) { Text("Briefing erstellen") }
-            },
-            dismissButton = { TextButton(onClick = { focused = false }) { Text("Schließen") } },
-        )
-    }
-    pendingDuplicate?.let { duplicate ->
-        AlertDialog(
-            onDismissRequest = { pendingDuplicate = null },
-            title = { Text(stringResource(R.string.duplicate_briefing_title)) },
-            text = {
-                TextButton(
-                    onClick = {
-                        pendingDuplicate = null
-                        onBriefingReady(duplicate.existingBriefing)
-                    },
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.duplicate_briefing_link,
-                            duplicate.existingBriefing.title,
-                            formatHistoryTime(duplicate.existingBriefing.createdAtEpochMillis),
-                        ),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDuplicate = null
-                        startAnalysis(duplicate.canonicalUrl, checkForDuplicate = false)
-                    },
-                ) {
-                    Text(stringResource(R.string.create_again))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDuplicate = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-}
-
-private val AnalysisJobStatus.isTerminal: Boolean
-    get() = this == AnalysisJobStatus.SUCCEEDED ||
-        this == AnalysisJobStatus.FAILED ||
-        this == AnalysisJobStatus.CANCELLED
-
-private fun analysisUiState(
-    job: AnalysisJob?,
-    localErrorCode: String?,
-    enqueueInProgress: Boolean,
-): AnalysisUiState {
-    if (localErrorCode != null) return AnalysisUiState.Error(localErrorCode)
-    if (enqueueInProgress) return AnalysisUiState.Loading(AnalysisStage.TRANSCRIPT)
-    return when (job?.status) {
-        AnalysisJobStatus.ENQUEUED,
-        AnalysisJobStatus.RUNNING,
-        -> AnalysisUiState.Loading(job.stage ?: AnalysisStage.TRANSCRIPT)
-        AnalysisJobStatus.FAILED -> AnalysisUiState.Error(job.errorCode ?: "BRIEFING_PIPELINE_ERROR")
-        AnalysisJobStatus.SUCCEEDED,
-        AnalysisJobStatus.CANCELLED,
-        null,
-        -> AnalysisUiState.Idle
     }
 }
 
 @Composable
 private fun HomeContent(
     input: String,
+    localErrorCode: String?,
+    manualSubmitInProgress: Boolean,
+    activeStyle: BriefingStyle?,
+    activeJobs: List<AnalysisJob>,
+    failedJobs: List<AnalysisJob>,
+    history: List<BriefingHistoryItem>,
     onInputChanged: (String) -> Unit,
     onAnalyze: () -> Unit,
-    onFocused: () -> Unit,
-    onCancelAnalysis: () -> Unit,
-    activeStyle: BriefingStyle?,
-    analysisState: AnalysisUiState,
-    history: List<BriefingHistoryItem>,
+    onFocusedFromInput: () -> Unit,
+    onFocusedForJob: (AnalysisJob) -> Unit,
+    onCancelJob: (UUID) -> Unit,
+    onDismissFailedJob: (UUID) -> Unit,
+    onDismissLocalError: () -> Unit,
     onDeleteHistory: (Long) -> Unit,
     onOpenHistory: (Long) -> Unit,
     contentPadding: PaddingValues,
@@ -653,12 +954,18 @@ private fun HomeContent(
                 ) {
                     HomePrimaryContent(
                         input = input,
+                        localErrorCode = localErrorCode,
+                        manualSubmitInProgress = manualSubmitInProgress,
+                        activeStyle = activeStyle,
+                        activeJobs = activeJobs,
+                        failedJobs = failedJobs,
                         onInputChanged = onInputChanged,
                         onAnalyze = onAnalyze,
-                        onFocused = onFocused,
-                        onCancelAnalysis = onCancelAnalysis,
-                        activeStyle = activeStyle,
-                        analysisState = analysisState,
+                        onFocusedFromInput = onFocusedFromInput,
+                        onFocusedForJob = onFocusedForJob,
+                        onCancelJob = onCancelJob,
+                        onDismissFailedJob = onDismissFailedJob,
+                        onDismissLocalError = onDismissLocalError,
                     )
                 }
                 Column(
@@ -681,12 +988,18 @@ private fun HomeContent(
             ) {
                 HomePrimaryContent(
                     input = input,
+                    localErrorCode = localErrorCode,
+                    manualSubmitInProgress = manualSubmitInProgress,
+                    activeStyle = activeStyle,
+                    activeJobs = activeJobs,
+                    failedJobs = failedJobs,
                     onInputChanged = onInputChanged,
                     onAnalyze = onAnalyze,
-                    onFocused = onFocused,
-                    onCancelAnalysis = onCancelAnalysis,
-                    activeStyle = activeStyle,
-                    analysisState = analysisState,
+                    onFocusedFromInput = onFocusedFromInput,
+                    onFocusedForJob = onFocusedForJob,
+                    onCancelJob = onCancelJob,
+                    onDismissFailedJob = onDismissFailedJob,
+                    onDismissLocalError = onDismissLocalError,
                 )
                 Spacer(Modifier.height(8.dp))
                 HistoryContent(history, onOpenHistory, onDeleteHistory)
@@ -698,81 +1011,223 @@ private fun HomeContent(
 @Composable
 private fun HomePrimaryContent(
     input: String,
+    localErrorCode: String?,
+    manualSubmitInProgress: Boolean,
+    activeStyle: BriefingStyle?,
+    activeJobs: List<AnalysisJob>,
+    failedJobs: List<AnalysisJob>,
     onInputChanged: (String) -> Unit,
     onAnalyze: () -> Unit,
-    onFocused: () -> Unit,
-    onCancelAnalysis: () -> Unit,
-    activeStyle: BriefingStyle?,
-    analysisState: AnalysisUiState,
+    onFocusedFromInput: () -> Unit,
+    onFocusedForJob: (AnalysisJob) -> Unit,
+    onCancelJob: (UUID) -> Unit,
+    onDismissFailedJob: (UUID) -> Unit,
+    onDismissLocalError: () -> Unit,
 ) {
-        Text(
-            text = stringResource(R.string.app_title),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = stringResource(R.string.intro),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+    Text(
+        text = stringResource(R.string.app_title),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+    )
+    Text(
+        text = stringResource(R.string.intro),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.active_style_title),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = activeStyle?.name ?: stringResource(R.string.style_loading),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            activeStyle?.let {
                 Text(
-                    text = stringResource(R.string.active_style_title),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = stringResource(R.string.style_language, it.outputLanguage),
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                Text(
-                    text = activeStyle?.name ?: stringResource(R.string.style_loading),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                activeStyle?.let {
-                    Text(
-                        text = stringResource(R.string.style_language, it.outputLanguage),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
         }
-        OutlinedTextField(
-            value = input,
-            onValueChange = onInputChanged,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.url_label)) },
-            placeholder = { Text(stringResource(R.string.url_placeholder)) },
-            singleLine = false,
-            enabled = analysisState !is AnalysisUiState.Loading,
-            isError = analysisState is AnalysisUiState.Error && analysisState.code.startsWith("URL_"),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    }
+    OutlinedTextField(
+        value = input,
+        onValueChange = onInputChanged,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.url_label)) },
+        placeholder = { Text(stringResource(R.string.url_placeholder)) },
+        singleLine = false,
+        enabled = !manualSubmitInProgress,
+        isError = localErrorCode?.startsWith("URL_") == true,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = onAnalyze,
-            enabled = analysisState !is AnalysisUiState.Loading,
+            enabled = !manualSubmitInProgress,
             modifier = Modifier.weight(1f),
         ) {
             Text(stringResource(R.string.create_briefing_one_step))
         }
-        OutlinedButton(onClick = onFocused, enabled = input.isNotBlank()) { Text("Gezielte Frage") }
+        OutlinedButton(
+            onClick = onFocusedFromInput,
+            enabled = input.isNotBlank() && !manualSubmitInProgress,
+        ) {
+            Text(stringResource(R.string.focused_question_button))
         }
+    }
 
-        when (analysisState) {
-            AnalysisUiState.Idle -> Unit
-            is AnalysisUiState.Loading -> Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    localErrorCode?.let { code ->
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AnalysisProgress(analysisState.stage)
-                OutlinedButton(onClick = onCancelAnalysis) {
+                Text(
+                    text = analysisErrorMessage(code),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(
+                    onClick = onDismissLocalError,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                ) {
+                    Text(stringResource(R.string.dismiss))
+                }
+            }
+        }
+    }
+
+    if (activeJobs.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.active_analyses_title, activeJobs.size),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        activeJobs.forEach { job ->
+            ActiveJobCard(
+                job = job,
+                onFocused = { onFocusedForJob(job) },
+                onCancel = { onCancelJob(job.jobId) },
+            )
+        }
+    }
+
+    failedJobs.forEach { job ->
+        FailedJobCard(
+            job = job,
+            onDismiss = { onDismissFailedJob(job.jobId) },
+        )
+    }
+}
+
+@Composable
+private fun ActiveJobCard(
+    job: AnalysisJob,
+    onFocused: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = job.canonicalUrl,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = job.style.name,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            if (job.isBackground) {
+                Text(
+                    text = stringResource(R.string.analysis_running_background),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            AnalysisProgress(job.stage ?: AnalysisStage.TRANSCRIPT)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!job.isBackground) {
+                    OutlinedButton(onClick = onFocused) {
+                        Text(stringResource(R.string.focused_question_button))
+                    }
+                }
+                OutlinedButton(onClick = onCancel) {
                     Text(stringResource(R.string.cancel_analysis))
                 }
             }
-            is AnalysisUiState.Error -> Text(
-                text = analysisErrorMessage(analysisState.code),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyLarge,
-            )
         }
+    }
+}
+
+@Composable
+private fun FailedJobCard(
+    job: AnalysisJob,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = job.canonicalUrl,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = job.style.name,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                text = analysisErrorMessage(job.errorCode ?: "BRIEFING_PIPELINE_ERROR"),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(stringResource(R.string.dismiss))
+            }
+        }
+    }
 }
 
 @Composable
@@ -821,8 +1276,14 @@ private fun HistoryContent(
 
 @Composable
 private fun AnalysisProgress(stage: AnalysisStage) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        CircularProgressIndicator()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.5.dp,
+        )
         Text(
             text = stringResource(
                 when (stage) {
@@ -832,7 +1293,7 @@ private fun AnalysisProgress(stage: AnalysisStage) {
                     AnalysisStage.PERSISTING -> R.string.analysis_persisting
                 },
             ),
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }
@@ -1131,20 +1592,15 @@ private fun analysisErrorMessage(code: String): String = when (code) {
     "URL_INVALID" -> stringResource(R.string.url_error_invalid)
     "URL_AMBIGUOUS" -> stringResource(R.string.url_error_ambiguous)
     "OPENAI_KEY_MISSING" -> stringResource(R.string.openai_key_missing)
+    "SECRET_STORE_ERROR" -> stringResource(R.string.secret_store_error)
     "LOCAL_SAVE_ERROR" -> stringResource(R.string.local_save_error)
     "LOCAL_JOB_ERROR", "LOCAL_SCHEDULER_ERROR" -> stringResource(R.string.local_job_error)
     "STYLE_LOAD_ERROR" -> stringResource(R.string.style_load_error)
     "LOCAL_DELETE_ERROR" -> stringResource(R.string.briefing_delete_error)
-    "LOCAL_HISTORY_ERROR" -> stringResource(R.string.local_history_error)
+    "LOCAL_HISTORY_ERROR", "BRIEFING_NOT_FOUND" -> stringResource(R.string.local_history_error)
     "TRANSCRIPTS_DISABLED", "NO_TRANSCRIPT_FOUND" ->
         stringResource(R.string.no_transcript_available)
     else -> stringResource(R.string.analysis_error, code)
-}
-
-private sealed interface AnalysisUiState {
-    data object Idle : AnalysisUiState
-    data class Loading(val stage: AnalysisStage) : AnalysisUiState
-    data class Error(val code: String) : AnalysisUiState
 }
 
 internal sealed interface SecretStoreUiState {
