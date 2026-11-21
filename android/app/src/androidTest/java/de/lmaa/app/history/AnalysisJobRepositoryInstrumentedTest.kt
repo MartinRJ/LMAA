@@ -105,6 +105,7 @@ class AnalysisJobRepositoryInstrumentedTest {
             val jobB = jobs.create("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
             val jobC = jobs.create("https://www.youtube.com/watch?v=ABCDEFGHIJK")
 
+            assertFalse(jobs.consumeResult(jobA.jobId))
             history.saveForJob(jobA.jobId, analysis("Rq5iOD-mcEI", "Briefing A"))
             assertTrue(jobs.consumeResult(jobA.jobId))
             assertFalse(jobs.consumeResult(jobA.jobId))
@@ -112,6 +113,7 @@ class AnalysisJobRepositoryInstrumentedTest {
 
             history.saveForJob(jobB.jobId, analysis("dQw4w9WgXcQ", "Briefing B"))
             history.saveForJob(jobC.jobId, analysis("ABCDEFGHIJK", "Briefing C"))
+            assertEquals(listOf(jobB.jobId, jobC.jobId), jobs.unconsumedTerminal.first().map { it.jobId })
 
             assertEquals(2, jobs.consumeResults(listOf(jobB.jobId, jobC.jobId)))
             assertEquals(0, jobs.consumeResults(listOf(jobB.jobId, jobC.jobId)))
@@ -159,6 +161,29 @@ class AnalysisJobRepositoryInstrumentedTest {
 
             assertNotNull(history.find(stored.briefingId))
             assertTrue(jobs.unconsumedTerminal.first().none { it.jobId == jobA.jobId })
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun backgroundFocusedJob_becomesVisibleInUnconsumedTerminalWhenItFails() = runBlocking {
+        val database = openDatabase()
+        try {
+            var now = 1_000L
+            val jobs = AnalysisJobRepository(database.analysisJobDao()) { ++now }
+            val jobA = jobs.create("https://www.youtube.com/watch?v=Rq5iOD-mcEI")
+
+            jobs.markRunning(jobA.jobId, AnalysisStage.BRIEFING)
+            jobs.keepInBackground(jobA.jobId)
+            assertTrue(jobs.find(jobA.jobId)?.isBackground == true)
+
+            assertTrue(jobs.markFailed(jobA.jobId, "BRIEFING_PIPELINE_ERROR"))
+            assertEquals(listOf(jobA.jobId), jobs.unconsumedTerminal.first().map { it.jobId })
+            assertFalse(jobs.find(jobA.jobId)?.isBackground == true)
+
+            assertTrue(jobs.consumeResult(jobA.jobId))
+            assertTrue(jobs.unconsumedTerminal.first().isEmpty())
         } finally {
             database.close()
         }

@@ -146,13 +146,8 @@ internal class BriefingAnalysisWorker(
         .build()
 
     private suspend fun trySetForegroundBestEffort(jobId: UUID, stage: AnalysisStage) {
-        try {
+        runBestEffortForeground {
             setForeground(foregroundInfo(jobId, stage))
-        } catch (exception: CancellationException) {
-            throw exception
-        } catch (_: IllegalStateException) {
-            // Android 12+ (API 31-36): ForegroundServiceStartNotAllowedException inherits from
-            // IllegalStateException. Continue background execution instead of aborting the job.
         }
     }
 
@@ -166,6 +161,17 @@ internal class BriefingAnalysisWorker(
 }
 
 private const val NOTIFICATION_CHANNEL_ID = "lmaa-analysis"
+
+internal suspend fun runBestEffortForeground(block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (_: IllegalStateException) {
+        // Android 12+ (API 31-36): ForegroundServiceStartNotAllowedException inherits from
+        // IllegalStateException. Continue background execution instead of aborting the job.
+    }
+}
 
 internal data class ResumeActivityIntentSpec(
     val action: String,

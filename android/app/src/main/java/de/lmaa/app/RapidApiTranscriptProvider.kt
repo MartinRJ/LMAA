@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -64,6 +65,7 @@ internal class RapidApiTranscriptProvider(
             .retryOnConnectionFailure(false)
             .build()
 
+        coroutineContext.ensureActive()
         val result = try {
             requestClient.newCall(request).execute().use { response ->
                 when {
@@ -85,13 +87,18 @@ internal class RapidApiTranscriptProvider(
         } catch (_: Exception) {
             TranscriptFetchResult.Failure("RAPIDAPI_NETWORK_ERROR")
         }
-        onRequestFinished(
-            result is TranscriptFetchResult.Success,
-            when (result) {
-                is TranscriptFetchResult.Success -> "SUCCESS"
-                is TranscriptFetchResult.Failure -> result.code
-            },
-        )
+        withContext(NonCancellable) {
+            runCatching {
+                onRequestFinished(
+                    result is TranscriptFetchResult.Success,
+                    when (result) {
+                        is TranscriptFetchResult.Success -> "SUCCESS"
+                        is TranscriptFetchResult.Failure -> result.code
+                    },
+                )
+            }
+        }
+        coroutineContext.ensureActive()
         result
         }
     }

@@ -92,7 +92,14 @@ internal class AnalysisJobRepository(
 
     suspend fun consumeResults(jobIds: List<UUID>): Int {
         if (jobIds.isEmpty()) return 0
-        return dao.consumeResults(jobIds.map(UUID::toString), clock())
+        val consumedAt = clock()
+        return jobIds.chunked(CONSUME_RESULTS_CHUNK_SIZE).sumOf { chunk ->
+            dao.consumeResults(chunk.map(UUID::toString), consumedAt)
+        }
+    }
+
+    private companion object {
+        const val CONSUME_RESULTS_CHUNK_SIZE = 900
     }
 
     private fun AnalysisJobEntity.toModel() = AnalysisJob(

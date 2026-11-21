@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -55,7 +56,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     usageRepository = usageRepository,
                     rapidApiSettingsRepository = rapidApiSettingsRepository,
                     secretStoreState = secretStoreState,
-                    pendingShares = pendingShares.value,
+                    pendingShares = pendingShares,
                     onShareConsumed = { sequence ->
                         pendingShares.value = pendingShares.value.consume(sequence)
                     },
@@ -248,7 +248,7 @@ private fun LmaaApp(
     usageRepository: ProviderUsageRepository,
     rapidApiSettingsRepository: RapidApiSettingsRepository,
     secretStoreState: SecretStoreUiState,
-    pendingShares: PendingShareQueueState,
+    pendingShares: State<PendingShareQueueState>,
     onShareConsumed: (Long) -> Unit,
 ) {
     val appScope = rememberCoroutineScope()
@@ -274,7 +274,6 @@ private fun LmaaApp(
         mutableStateOf(PendingDuplicateQueueState())
     }
 
-    val latestPendingShares by rememberUpdatedState(pendingShares)
     val history by historyRepository.history.collectAsState(initial = emptyList())
     val activeStyle by styleRepository.active.collectAsState(initial = null)
     val activeJobs by analysisJobRepository.active.collectAsState(initial = emptyList())
@@ -289,6 +288,7 @@ private fun LmaaApp(
         question: String = "",
         source: SubmissionSource,
         onDurableHandoff: () -> Unit = {},
+        onJobCreated: () -> Unit = {},
     ) {
         if (source == SubmissionSource.MANUAL) activeManualSubmits += 1
         try {
@@ -301,13 +301,13 @@ private fun LmaaApp(
                 val parsed = YoutubeUrlParser.parse(rawInput)
                 if (parsed !is YoutubeUrlParseResult.Success) {
                     if (source == SubmissionSource.SHARE) input = rawInput
-                    localErrorCode = when (parsed) {
-                        YoutubeUrlParseResult.Error.EMPTY -> "URL_EMPTY"
-                        YoutubeUrlParseResult.Error.INVALID -> "URL_INVALID"
-                        YoutubeUrlParseResult.Error.AMBIGUOUS -> "URL_AMBIGUOUS"
-                    }
+                    localErrorCode = (parsed as YoutubeUrlParseResult.Error).toErrorCode()
                     onDurableHandoff()
                     return@withLock
+                }
+
+                if (source == SubmissionSource.SHARE && localErrorCode?.startsWith("URL_") == true) {
+                    localErrorCode = null
                 }
 
                 // Bei Share URL nur ins Eingabefeld übernehmen, wenn kein Fokus-Dialog für ein anderes Video offen ist.
@@ -404,6 +404,7 @@ private fun LmaaApp(
                         onDurableHandoff()
                         return@withContext
                     }
+                    onJobCreated()
                     onDurableHandoff()
                     try {
                         workScheduler.enqueue(job.jobId)
@@ -444,39 +445,55 @@ private fun LmaaApp(
     }
 
     fun openFocusedFromInput() {
-        val canonical = (YoutubeUrlParser.parse(input) as? YoutubeUrlParseResult.Success)?.canonicalUrl
-        focusUrl = input
-        focusCanonicalUrl = canonical
+        val parsed = YoutubeUrlParser.parse(input)
+        if (parsed !is YoutubeUrlParseResult.Success) {
+            localErrorCode = (parsed as YoutubeUrlParseResult.Error).toErrorCode()
+            return
+        }
+        localErrorCode = null
+        focusUrl = parsed.canonicalUrl
+        focusCanonicalUrl = parsed.canonicalUrl
         focused = true
         val targets = AnalysisFocusPolicy.jobsToPauseForFocus(
             activeJobs = activeJobs,
             targetJobId = null,
-            focusCanonicalUrl = canonical,
+            focusCanonicalUrl = parsed.canonicalUrl,
         )
         pauseJobsForFocus(targets)
     }
 
     LaunchedEffect(detailId) {
         val id = detailId
-        detail = if (id == null) {
-            null
+        if (id == null) {
+            detail = null
         } else {
-            try {
+            val loaded = try {
                 historyRepository.find(id)
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
                 null
             }
+            if (loaded == null) {
+                detail = null
+                detailId = null
+                localErrorCode = "BRIEFING_NOT_FOUND"
+            } else {
+                detail = loaded
+            }
         }
     }
 
-    LaunchedEffect(pendingShares.latestEnqueuedSequence) {
-        if (pendingShares.latestEnqueuedSequence > handledNavigationSequence) {
-            handledNavigationSequence = pendingShares.latestEnqueuedSequence
-            detailId = null
-            destination = AppDestination.HOME
-        }
+    LaunchedEffect(pendingShares) {
+        snapshotFlow { pendingShares.value.latestEnqueuedSequence }
+            .distinctUntilChanged()
+            .collect { latestSequence ->
+                if (latestSequence > handledNavigationSequence) {
+                    handledNavigationSequence = latestSequence
+                    detailId = null
+                    destination = AppDestination.HOME
+                }
+            }
     }
 
     LaunchedEffect(analysisJobRepository, workScheduler) {
@@ -490,9 +507,9 @@ private fun LmaaApp(
     }
 
     // 1. Nicht-selbstabbrechender FIFO-Share-Consumer (NICHT auf head?.sequence gekeyt!)
-    LaunchedEffect(secretStoreState, analysisJobRepository, workScheduler) {
+    LaunchedEffect(secretStoreState, analysisJobRepository, workScheduler, pendingShares) {
         if (secretStoreState is SecretStoreUiState.Loading) return@LaunchedEffect
-        snapshotFlow { latestPendingShares.head }
+        snapshotFlow { pendingShares.value.head }
             .distinctUntilChanged()
             .collect { share: IncomingShare? ->
                 if (share == null) return@collect
@@ -534,7 +551,7 @@ private fun LmaaApp(
     }
 
     // 3. Sequenzieller, NICHT selbstabbrechender Auto-Open-Collector (kein Re-Key auf Room-Emissionen!)
-    LaunchedEffect(analysisJobRepository, historyRepository) {
+    LaunchedEffect(analysisJobRepository, historyRepository, pendingShares) {
         snapshotFlow {
             AutoOpenSnapshot(
                 unconsumedTerminal = unconsumedTerminal,
@@ -542,7 +559,7 @@ private fun LmaaApp(
                     isOnHome = destination == AppDestination.HOME,
                     hasOpenDetail = detailId != null,
                     hasModalDialog = focused || !pendingDuplicates.isEmpty,
-                    hasPendingShares = !latestPendingShares.isEmpty,
+                    hasPendingShares = !pendingShares.value.isEmpty,
                 ),
             )
         }
@@ -566,11 +583,18 @@ private fun LmaaApp(
                             }
                             withContext(NonCancellable) {
                                 if (analysisJobRepository.consumeResult(decision.jobId)) {
-                                    if (stored == null) {
-                                        localErrorCode = "BRIEFING_NOT_FOUND"
-                                    } else {
-                                        detail = stored
-                                        detailId = stored.briefingId
+                                    val canAutoOpenNow = destination == AppDestination.HOME &&
+                                        detailId == null &&
+                                        !focused &&
+                                        pendingDuplicates.isEmpty &&
+                                        pendingShares.value.isEmpty
+                                    if (canAutoOpenNow) {
+                                        if (stored == null) {
+                                            localErrorCode = "BRIEFING_NOT_FOUND"
+                                        } else {
+                                            detail = stored
+                                            detailId = stored.briefingId
+                                        }
                                     }
                                 }
                             }
@@ -592,7 +616,7 @@ private fun LmaaApp(
 
     val currentDetail = detail
     when {
-        detailId != null && currentDetail != null -> BriefingDetailScreen(
+        detailId != null && currentDetail != null && currentDetail.briefingId == detailId -> BriefingDetailScreen(
             briefing = currentDetail,
             onBack = { detailId = null },
             onRegenerate = {
@@ -609,7 +633,12 @@ private fun LmaaApp(
                 }
             },
         )
-        detailId != null -> CircularProgressIndicator()
+        detailId != null -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator()
+        }
         destination == AppDestination.SETTINGS -> SettingsScreen(
             secretStoreState = secretStoreState,
             usageRepository = usageRepository,
@@ -735,13 +764,17 @@ private fun LmaaApp(
                         focused = false
                         focusCanonicalUrl = null
                         focusUrl = ""
-                        focusText = ""
                         appScope.launch {
                             submitAnalysis(
                                 rawInput = targetUrl,
                                 checkForDuplicate = false,
                                 question = question,
                                 source = SubmissionSource.FOCUSED,
+                                onJobCreated = {
+                                    if (focusText == question) {
+                                        focusText = ""
+                                    }
+                                },
                             )
                         }
                     },
@@ -792,22 +825,24 @@ private fun LmaaApp(
             onDismissRequest = { pendingDuplicates = pendingDuplicates.pop() },
             title = { Text(stringResource(R.string.duplicate_briefing_title)) },
             text = {
-                TextButton(
-                    onClick = {
-                        val existing = loadedDuplicate
-                        pendingDuplicates = pendingDuplicates.pop()
-                        detail = existing
-                        detailId = existing.briefingId
-                    },
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.duplicate_briefing_link,
-                            loadedDuplicate.title,
-                            formatHistoryTime(loadedDuplicate.createdAtEpochMillis),
-                        ),
-                    )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    TextButton(
+                        onClick = {
+                            val existing = loadedDuplicate
+                            pendingDuplicates = pendingDuplicates.pop()
+                            detail = existing
+                            detailId = existing.briefingId
+                        },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.duplicate_briefing_link,
+                                loadedDuplicate.title,
+                                formatHistoryTime(loadedDuplicate.createdAtEpochMillis),
+                            ),
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -834,6 +869,12 @@ private fun LmaaApp(
             },
         )
     }
+}
+
+private fun YoutubeUrlParseResult.Error.toErrorCode(): String = when (this) {
+    YoutubeUrlParseResult.Error.EMPTY -> "URL_EMPTY"
+    YoutubeUrlParseResult.Error.INVALID -> "URL_INVALID"
+    YoutubeUrlParseResult.Error.AMBIGUOUS -> "URL_AMBIGUOUS"
 }
 
 private enum class AppDestination { HOME, SETTINGS, STYLES }
@@ -1065,11 +1106,14 @@ private fun HomePrimaryContent(
         enabled = !manualSubmitInProgress,
         isError = localErrorCode?.startsWith("URL_") == true,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Button(
             onClick = onAnalyze,
             enabled = !manualSubmitInProgress,
-            modifier = Modifier.weight(1f),
         ) {
             Text(stringResource(R.string.create_briefing_one_step))
         }

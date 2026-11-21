@@ -1,10 +1,17 @@
 package de.lmaa.app
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -165,6 +172,82 @@ class RapidApiTranscriptProviderTest {
             assertTrue(results.all { it is TranscriptFetchResult.Success })
             assertEquals(2, server.requestCount)
             assertEquals(1, maxInFlight.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun cancelledCoroutineDuringExecuteStillCountsAttemptViaNonCancellable() = runBlocking {
+        val server = MockWebServer()
+        val requestStarted = CountDownLatch(1)
+        val allowResponse = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requestStarted.countDown()
+                allowResponse.await(5, TimeUnit.SECONDS)
+                return jsonResponse("""{"ok":true}""")
+            }
+        }
+        server.start()
+        try {
+            val callbackCount = AtomicInteger(0)
+            val recordedStatus = AtomicReference<Pair<Boolean, String>?>(null)
+            val provider = RapidApiTranscriptProvider(
+                apiKey = "rapidapi-synthetic-not-real",
+                endpoint = server.url("/youtube/transcript"),
+                onRequestFinished = { success, status ->
+                    // Suspends in the caller's coroutine context; fails with CancellationException
+                    // unless wrapped in NonCancellable.
+                    yield()
+                    callbackCount.incrementAndGet()
+                    recordedStatus.set(success to status)
+                },
+            )
+
+            val job = launch(Dispatchers.Default) {
+                provider.fetch("ABCDEFGHIJK", listOf("de"))
+            }
+            assertTrue(requestStarted.await(5, TimeUnit.SECONDS))
+            job.cancel("cancelled while HTTP request in flight")
+            allowResponse.countDown()
+            job.join()
+
+            assertEquals(1, server.requestCount)
+            assertEquals(1, callbackCount.get())
+            assertEquals(true to "SUCCESS", recordedStatus.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun preCancelledCoroutineDoesNotSendRequestOrCountAttempt() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(jsonResponse("""{"ok":true}"""))
+        server.start()
+        try {
+            val callbackCount = AtomicInteger(0)
+            val provider = RapidApiTranscriptProvider(
+                apiKey = "rapidapi-synthetic-not-real",
+                endpoint = server.url("/youtube/transcript"),
+                onRequestFinished = { _, _ -> callbackCount.incrementAndGet() },
+            )
+
+            var caughtCancellation = false
+            val job = launch(Dispatchers.Default) {
+                coroutineContext.cancel()
+                try {
+                    provider.fetch("ABCDEFGHIJK", listOf("de"))
+                } catch (_: CancellationException) {
+                    caughtCancellation = true
+                }
+            }
+            job.join()
+
+            assertTrue(caughtCancellation)
+            assertEquals(0, server.requestCount)
+            assertEquals(0, callbackCount.get())
         } finally {
             server.close()
         }

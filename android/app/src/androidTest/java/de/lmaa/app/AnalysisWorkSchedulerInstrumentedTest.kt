@@ -102,7 +102,7 @@ class AnalysisWorkSchedulerInstrumentedTest {
             ).first()
 
             assertEquals(AnalysisJobStatus.CANCELLED, repo.find(jobA.jobId)?.status)
-            assertTrue(infosA.all { it.state == WorkInfo.State.CANCELLED })
+            assertTrue(infosA.isEmpty())
             assertEquals(1, infosB.size)
             assertEquals(WorkInfo.State.ENQUEUED, infosB.single().state)
         } finally {
@@ -143,7 +143,7 @@ class AnalysisWorkSchedulerInstrumentedTest {
 
             assertEquals(AnalysisJobStatus.CANCELLED, repo.find(jobA.jobId)?.status)
             assertEquals(AnalysisJobStatus.ENQUEUED, repo.find(jobB.jobId)?.status)
-            assertTrue(infosA.any { it.state == WorkInfo.State.CANCELLED })
+            assertEquals(listOf(WorkInfo.State.CANCELLED), infosA.map { it.state })
             assertEquals(1, infosB.size)
             assertEquals(WorkInfo.State.ENQUEUED, infosB.single().state)
         } finally {

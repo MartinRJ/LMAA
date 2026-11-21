@@ -51,6 +51,22 @@ class AnalysisFocusPolicyTest {
                 focusCanonicalUrl = url1,
             ),
         )
+        assertEquals(
+            emptyList<AnalysisJob>(),
+            AnalysisFocusPolicy.jobsToPauseForFocus(
+                activeJobs = listOf(jobA, jobB, completed),
+                targetJobId = completed.jobId,
+                focusCanonicalUrl = url1,
+            ),
+        )
+        assertEquals(
+            listOf(jobB),
+            AnalysisFocusPolicy.jobsToPauseForFocus(
+                activeJobs = listOf(completed, jobB),
+                targetJobId = null,
+                focusCanonicalUrl = url1,
+            ),
+        )
     }
 
     @Test

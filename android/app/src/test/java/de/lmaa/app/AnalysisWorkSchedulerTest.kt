@@ -14,7 +14,7 @@ import org.junit.Test
 
 class AnalysisWorkSchedulerTest {
     @Test
-    fun `enqueue delegates with uniqueName and KEEP semantics`() = runBlocking {
+    fun `enqueue delegates to enqueueUniqueKeep with per-job uniqueName`() = runBlocking {
         val enqueuer = FakeAnalysisWorkEnqueuer()
         val scheduler = AnalysisWorkScheduler(enqueuer)
         val jobId = UUID.randomUUID()
@@ -32,12 +32,16 @@ class AnalysisWorkSchedulerTest {
     }
 
     @Test
-    fun `reconcile rechecks status before enqueue and skips job cancelled mid-loop`() = runBlocking {
+    fun `reconcile enqueues ENQUEUED and RUNNING jobs and skips job cancelled mid-loop`() = runBlocking {
         val dao = FakeAnalysisJobDao()
         var now = 1_000L
         val repository = AnalysisJobRepository(dao) { ++now }
         val jobA = repository.create("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         val jobB = repository.create("https://www.youtube.com/watch?v=Rq5iOD-mcEI")
+        val jobC = repository.create("https://www.youtube.com/watch?v=ABCDEFGHIJK")
+        val jobD = repository.create("https://www.youtube.com/watch?v=LMNOPQRSTUV")
+        repository.markRunning(jobC.jobId, AnalysisStage.BRIEFING)
+        repository.markFailed(jobD.jobId, "SYNTHETIC_ERROR")
 
         // Simulate jobA being cancelled between findRecoverable() and the per-item find() re-check.
         dao.onFind = { requestedId ->
@@ -52,7 +56,10 @@ class AnalysisWorkSchedulerTest {
         scheduler.reconcile(repository)
 
         assertEquals(
-            listOf(AnalysisWorkScheduler.uniqueName(jobB.jobId) to jobB.jobId),
+            listOf(
+                AnalysisWorkScheduler.uniqueName(jobB.jobId) to jobB.jobId,
+                AnalysisWorkScheduler.uniqueName(jobC.jobId) to jobC.jobId,
+            ),
             enqueuer.enqueued,
         )
     }
@@ -168,6 +175,7 @@ class AnalysisWorkSchedulerTest {
             jobs[jobId] = current.copy(
                 status = "FAILED",
                 errorCode = errorCode,
+                resultConsumedAtEpochMillis = null,
                 updatedAtEpochMillis = updatedAt,
             )
             publish()

@@ -549,7 +549,10 @@ internal interface AnalysisJobDao {
     @Query(
         """
         UPDATE analysis_jobs
-           SET status = 'FAILED', errorCode = :errorCode, updatedAtEpochMillis = :updatedAt
+           SET status = 'FAILED',
+               errorCode = :errorCode,
+               resultConsumedAtEpochMillis = NULL,
+               updatedAtEpochMillis = :updatedAt
          WHERE jobId = :jobId AND status IN ('ENQUEUED', 'RUNNING')
         """,
     )
