@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -219,6 +220,22 @@ internal fun extractIncomingYoutubeText(
             launchFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
     }
     return candidate?.trim()?.takeIf(String::isNotEmpty)
+}
+
+internal fun hasActiveAnalysisForInput(
+    input: String,
+    activeJobs: List<AnalysisJob>,
+): Boolean {
+    val parsedInput = YoutubeUrlParser.parse(input) as? YoutubeUrlParseResult.Success
+        ?: return false
+    return activeJobs.any { job ->
+        (job.status == AnalysisJobStatus.ENQUEUED || job.status == AnalysisJobStatus.RUNNING) &&
+            (
+                job.canonicalUrl == parsedInput.canonicalUrl ||
+                    (YoutubeUrlParser.parse(job.canonicalUrl) as? YoutubeUrlParseResult.Success)
+                        ?.videoId == parsedInput.videoId
+            )
+    }
 }
 
 private val PendingDuplicateQueueSaver = listSaver<PendingDuplicateQueueState, String>(
@@ -1106,6 +1123,35 @@ private fun HomePrimaryContent(
         enabled = !manualSubmitInProgress,
         isError = localErrorCode?.startsWith("URL_") == true,
     )
+    val runningForInput = remember(input, activeJobs) {
+        hasActiveAnalysisForInput(input, activeJobs)
+    }
+    if (runningForInput) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    text = stringResource(R.string.analysis_already_running_for_input),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

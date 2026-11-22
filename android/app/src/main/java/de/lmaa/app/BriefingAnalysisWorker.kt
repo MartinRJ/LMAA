@@ -52,7 +52,13 @@ internal class BriefingAnalysisWorker(
         }
 
         try {
-            trySetForegroundBestEffort(jobId, AnalysisStage.TRANSCRIPT)
+            val foregroundStages = ForegroundStageDeduplicator()
+            suspend fun updateForegroundStage(stage: AnalysisStage) {
+                foregroundStages.updateIfChanged(stage) {
+                    trySetForegroundBestEffort(jobId, it)
+                }
+            }
+            updateForegroundStage(AnalysisStage.TRANSCRIPT)
             val store = try {
                 ProviderSecretStore.getInstance(applicationContext)
             } catch (_: Exception) {
@@ -108,12 +114,12 @@ internal class BriefingAnalysisWorker(
             )
             return when (
                 val result = pipeline.analyze(job.canonicalUrl, job.style) { stage ->
-                    trySetForegroundBestEffort(jobId, stage)
+                    updateForegroundStage(stage)
                     check(jobs.markRunning(jobId, stage)) { "Analyseauftrag wurde abgebrochen" }
                 }
             ) {
                 is AnalysisResult.Success -> {
-                    trySetForegroundBestEffort(jobId, AnalysisStage.PERSISTING)
+                    updateForegroundStage(AnalysisStage.PERSISTING)
                     check(jobs.markRunning(jobId, AnalysisStage.PERSISTING)) {
                         "Analyseauftrag wurde abgebrochen"
                     }
@@ -161,6 +167,25 @@ internal class BriefingAnalysisWorker(
 }
 
 private const val NOTIFICATION_CHANNEL_ID = "lmaa-analysis"
+
+internal fun shouldUpdateForegroundStage(
+    lastStage: AnalysisStage?,
+    nextStage: AnalysisStage,
+): Boolean = lastStage != nextStage
+
+internal class ForegroundStageDeduplicator(
+    private var lastStage: AnalysisStage? = null,
+) {
+    suspend fun updateIfChanged(
+        stage: AnalysisStage,
+        update: suspend (AnalysisStage) -> Unit,
+    ): Boolean {
+        if (!shouldUpdateForegroundStage(lastStage, stage)) return false
+        update(stage)
+        lastStage = stage
+        return true
+    }
+}
 
 internal suspend fun runBestEffortForeground(block: suspend () -> Unit) {
     try {
