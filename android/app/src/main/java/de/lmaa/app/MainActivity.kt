@@ -1353,8 +1353,7 @@ private fun HistoryContent(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            val term = query.trim()
-            history.filter { it.title.contains(term, ignoreCase = true) || it.channelTitle.contains(term, ignoreCase = true) }.forEach { item ->
+            history.filter { matchesHistoryQuery(it, query) }.forEach { item ->
                 HistoryItem(
                     item = item,
                     onOpen = onOpenHistory,
@@ -1450,13 +1449,19 @@ private fun HistoryItem(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                val historyMeta = stringResource(
+                    R.string.history_item_meta,
+                    item.channelTitle,
+                    item.styleName,
+                    formatHistoryTime(item.createdAtEpochMillis),
+                )
+                val shortVideoQuery = formatShortVideoQuery(item.videoId)
                 Text(
-                    text = stringResource(
-                        R.string.history_item_meta,
-                        item.channelTitle,
-                        item.styleName,
-                        formatHistoryTime(item.createdAtEpochMillis),
-                    ),
+                    text = if (shortVideoQuery.isEmpty()) {
+                        historyMeta
+                    } else {
+                        "$historyMeta · $shortVideoQuery"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -1605,6 +1610,14 @@ private fun BriefingSummary(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            val shortVideoQuery = formatShortVideoQuery(briefing.videoId)
+            if (shortVideoQuery.isNotEmpty()) {
+                Text(
+                    text = shortVideoQuery,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Button(
                 onClick = { openCanonicalVideo(context, briefing.canonicalUrl) },
                 modifier = Modifier.fillMaxWidth(),
@@ -1658,6 +1671,19 @@ private fun shareBriefing(context: Context, briefing: StoredBriefing) {
     context.startActivity(
         Intent.createChooser(intent, context.getString(R.string.share_briefing)),
     )
+}
+
+internal fun formatShortVideoQuery(videoId: String): String {
+    val normalized = videoId.trim()
+    return if (normalized.isEmpty()) "" else "?v=$normalized"
+}
+
+internal fun matchesHistoryQuery(item: BriefingHistoryItem, query: String): Boolean {
+    val term = query.trim()
+    if (term.isEmpty()) return true
+    return item.title.contains(term, ignoreCase = true) ||
+        item.channelTitle.contains(term, ignoreCase = true) ||
+        formatShortVideoQuery(item.videoId).contains(term, ignoreCase = true)
 }
 
 internal fun buildBriefingExport(briefing: StoredBriefing): String = buildString {

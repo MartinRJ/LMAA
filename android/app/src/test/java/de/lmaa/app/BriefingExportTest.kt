@@ -11,6 +11,7 @@ class BriefingExportTest {
         val export = buildBriefingExport(
             StoredBriefing(
                 briefingId = 7,
+                videoId = "Rq5iOD-mcEI",
                 canonicalUrl = "https://www.youtube.com/watch?v=Rq5iOD-mcEI",
                 title = "Titel\nmit Zeilenumbruch",
                 channelTitle = "Testkanal",

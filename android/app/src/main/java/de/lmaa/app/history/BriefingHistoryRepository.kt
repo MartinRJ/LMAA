@@ -8,6 +8,7 @@ import org.json.JSONObject
 
 internal data class BriefingHistoryItem(
     val briefingId: Long,
+    val videoId: String,
     val title: String,
     val channelTitle: String,
     val model: String,
@@ -17,6 +18,7 @@ internal data class BriefingHistoryItem(
 
 internal data class StoredBriefing(
     val briefingId: Long,
+    val videoId: String,
     val canonicalUrl: String,
     val title: String,
     val channelTitle: String,
@@ -37,6 +39,7 @@ internal class BriefingHistoryRepository(
         rows.map { row ->
             BriefingHistoryItem(
                 briefingId = row.briefingId,
+                videoId = row.videoId,
                 title = row.title,
                 channelTitle = row.channelTitle,
                 model = row.model,
@@ -133,6 +136,7 @@ internal class BriefingHistoryRepository(
 
     private fun StoredBriefingRow.toModel() = StoredBriefing(
         briefingId = briefingId,
+        videoId = videoId,
         canonicalUrl = canonicalUrl,
         title = title,
         channelTitle = channelTitle,

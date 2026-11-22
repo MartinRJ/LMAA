@@ -147,6 +147,7 @@ internal data class ProviderUsageEntity(
 
 internal data class BriefingHistoryRow(
     val briefingId: Long,
+    val videoId: String,
     val title: String,
     val channelTitle: String,
     val model: String,
@@ -156,6 +157,7 @@ internal data class BriefingHistoryRow(
 
 internal data class StoredBriefingRow(
     val briefingId: Long,
+    val videoId: String,
     val canonicalUrl: String,
     val title: String,
     val channelTitle: String,
@@ -245,6 +247,7 @@ internal interface BriefingDao {
     @Query(
         """
         SELECT b.id AS briefingId,
+               v.videoId AS videoId,
                v.title AS title,
                v.channelTitle AS channelTitle,
                b.modelSnapshot AS model,
@@ -261,6 +264,7 @@ internal interface BriefingDao {
     @Query(
         """
         SELECT b.id AS briefingId,
+               v.videoId AS videoId,
                v.canonicalUrl AS canonicalUrl,
                v.title AS title,
                v.channelTitle AS channelTitle,
@@ -283,6 +287,7 @@ internal interface BriefingDao {
     @Query(
         """
         SELECT b.id AS briefingId,
+               v.videoId AS videoId,
                v.canonicalUrl AS canonicalUrl,
                v.title AS title,
                v.channelTitle AS channelTitle,
