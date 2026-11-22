@@ -86,6 +86,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.lmaa.app.secrets.ProviderSecretStore
 import de.lmaa.app.share.IncomingShare
@@ -300,6 +301,7 @@ private fun LmaaApp(
 
     val enqueueMutex = remember { Mutex() }
     val autoOpenMutex = remember { Mutex() }
+    val previewLoader = remember { VideoPreviewLoader() }
 
     var focused by rememberSaveable { mutableStateOf(false) }
     var focusText by rememberSaveable { mutableStateOf("") }
@@ -733,6 +735,7 @@ private fun LmaaApp(
             activeJobs = activeJobs,
             failedJobs = failedJobs,
             history = history,
+            previewLoader = previewLoader,
             onInputChanged = {
                 input = it
                 localErrorCode = null
@@ -980,6 +983,7 @@ private fun LmaaHomeScreen(
     activeJobs: List<AnalysisJob>,
     failedJobs: List<AnalysisJob>,
     history: List<BriefingHistoryItem>,
+    previewLoader: VideoPreviewLoader,
     onInputChanged: (String) -> Unit,
     onAnalyze: () -> Unit,
     onFocusedFromInput: () -> Unit,
@@ -1015,6 +1019,7 @@ private fun LmaaHomeScreen(
             activeJobs = activeJobs,
             failedJobs = failedJobs,
             history = history,
+            previewLoader = previewLoader,
             onInputChanged = onInputChanged,
             onAnalyze = onAnalyze,
             onFocusedFromInput = onFocusedFromInput,
@@ -1038,6 +1043,7 @@ private fun HomeContent(
     activeJobs: List<AnalysisJob>,
     failedJobs: List<AnalysisJob>,
     history: List<BriefingHistoryItem>,
+    previewLoader: VideoPreviewLoader,
     onInputChanged: (String) -> Unit,
     onAnalyze: () -> Unit,
     onFocusedFromInput: () -> Unit,
@@ -1076,6 +1082,8 @@ private fun HomeContent(
                         activeStyle = activeStyle,
                         activeJobs = activeJobs,
                         failedJobs = failedJobs,
+                        history = history,
+                        previewLoader = previewLoader,
                         onInputChanged = onInputChanged,
                         onAnalyze = onAnalyze,
                         onFocusedFromInput = onFocusedFromInput,
@@ -1110,6 +1118,8 @@ private fun HomeContent(
                     activeStyle = activeStyle,
                     activeJobs = activeJobs,
                     failedJobs = failedJobs,
+                    history = history,
+                    previewLoader = previewLoader,
                     onInputChanged = onInputChanged,
                     onAnalyze = onAnalyze,
                     onFocusedFromInput = onFocusedFromInput,
@@ -1133,6 +1143,8 @@ private fun HomePrimaryContent(
     activeStyle: BriefingStyle?,
     activeJobs: List<AnalysisJob>,
     failedJobs: List<AnalysisJob>,
+    history: List<BriefingHistoryItem>,
+    previewLoader: VideoPreviewLoader,
     onInputChanged: (String) -> Unit,
     onAnalyze: () -> Unit,
     onFocusedFromInput: () -> Unit,
@@ -1141,6 +1153,25 @@ private fun HomePrimaryContent(
     onDismissFailedJob: (UUID) -> Unit,
     onDismissLocalError: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val defaultInputLabel = stringResource(R.string.url_label)
+    val openVideoLabel = stringResource(R.string.open_youtube_video)
+    val parsedInput = remember(input) { parseYoutubeOpenTarget(input) }
+    val parsedVideoId = parsedInput?.videoId
+    val instantPreview = remember(parsedVideoId, history, previewLoader) {
+        parsedVideoId?.let { previewLoader.lookupInstant(it, history) }
+    }
+    var loadedPreview by remember(parsedVideoId) { mutableStateOf<VideoPreviewMetadata?>(null) }
+    LaunchedEffect(parsedVideoId, instantPreview == null, previewLoader) {
+        val videoId = parsedVideoId
+        if (videoId == null || instantPreview != null) {
+            loadedPreview = null
+            return@LaunchedEffect
+        }
+        loadedPreview = previewLoader.load(videoId = videoId, history = history)
+    }
+    val activePreview = instantPreview ?: loadedPreview
+
     Text(
         text = stringResource(R.string.app_title),
         style = MaterialTheme.typography.headlineMedium,
@@ -1176,8 +1207,31 @@ private fun HomePrimaryContent(
         value = input,
         onValueChange = onInputChanged,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.url_label)) },
+        label = {
+            Text(
+                text = formatYoutubeInputLabel(
+                    defaultLabel = defaultInputLabel,
+                    preview = activePreview,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         placeholder = { Text(stringResource(R.string.url_placeholder)) },
+        trailingIcon = parsedInput?.let { validInput ->
+            {
+                ActionTooltip(label = openVideoLabel) {
+                    IconButton(
+                        onClick = { openCanonicalVideo(context, validInput.canonicalUrl) },
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_action_open_video),
+                            contentDescription = openVideoLabel,
+                        )
+                    }
+                }
+            }
+        },
         singleLine = false,
         enabled = !manualSubmitInProgress,
         isError = localErrorCode?.startsWith("URL_") == true,
@@ -1737,7 +1791,7 @@ private fun BriefingDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailActionTooltip(
+private fun ActionTooltip(
     label: String,
     content: @Composable () -> Unit,
 ) {
@@ -1833,7 +1887,7 @@ private fun BriefingSummary(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                DetailActionTooltip(label = deleteBriefingLabel) {
+                ActionTooltip(label = deleteBriefingLabel) {
                     IconButton(
                         onClick = onRequestDelete,
                         colors = IconButtonDefaults.iconButtonColors(
@@ -1854,7 +1908,7 @@ private fun BriefingSummary(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            DetailActionTooltip(label = openVideoLabel) {
+            ActionTooltip(label = openVideoLabel) {
                 FilledIconButton(
                     onClick = { openCanonicalVideo(context, briefing.canonicalUrl) },
                 ) {
@@ -1864,7 +1918,7 @@ private fun BriefingSummary(
                     )
                 }
             }
-            DetailActionTooltip(label = copyMarkdownLabel) {
+            ActionTooltip(label = copyMarkdownLabel) {
                 OutlinedIconButton(
                     onClick = { copyBriefing(context, briefing) },
                 ) {
@@ -1874,7 +1928,7 @@ private fun BriefingSummary(
                     )
                 }
             }
-            DetailActionTooltip(label = shareBriefingLabel) {
+            ActionTooltip(label = shareBriefingLabel) {
                 OutlinedIconButton(
                     onClick = { shareBriefing(context, briefing) },
                 ) {
