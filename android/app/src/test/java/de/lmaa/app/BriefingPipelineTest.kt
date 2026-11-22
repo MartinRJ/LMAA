@@ -110,6 +110,154 @@ class BriefingPipelineTest {
         assertEquals(selected, result.analysis.style)
     }
 
+    @Test
+    fun `oEmbed 401 and 403 fall back to embedded transcript metadata`() = runBlocking {
+        listOf("OEMBED_HTTP_401", "OEMBED_HTTP_403").forEach { errorCode ->
+            var capturedMetadata: VideoMetadata? = null
+            val pipeline = BriefingPipeline(
+                transcriptProvider = object : TranscriptProvider {
+                    override suspend fun fetch(
+                        videoId: String,
+                        preferredLanguages: List<String>,
+                    ): TranscriptFetchResult = TranscriptFetchResult.Success(
+                        document = transcript(videoId),
+                        embeddedMetadata = EmbeddedVideoMetadata(
+                            title = "Eingebetteter Titel",
+                            channelTitle = "Eingebetteter Kanal",
+                        ),
+                    )
+                },
+                metadataProvider = object : MetadataProvider {
+                    override suspend fun fetch(videoId: String): MetadataFetchResult =
+                        MetadataFetchResult.Failure(errorCode)
+                },
+                briefingCreator = object : BriefingCreator {
+                    override suspend fun create(
+                        transcript: TranscriptDocument,
+                        metadata: VideoMetadata,
+                        canonicalUrl: String,
+                        styleName: String,
+                        styleInstructions: String,
+                    ): BriefingGenerationResult {
+                        capturedMetadata = metadata
+                        return BriefingGenerationResult.Success(
+                            BriefingDocument("# Kernaussage\nInhalt", OpenAiResponsesClient.MODEL, 1),
+                        )
+                    }
+                },
+            )
+
+            val result = pipeline.analyze("https://youtu.be/Rq5iOD-mcEI") as AnalysisResult.Success
+
+            assertEquals("Eingebetteter Titel", result.analysis.metadata.title)
+            assertEquals("Eingebetteter Kanal", result.analysis.metadata.channelTitle)
+            assertEquals("", result.analysis.metadata.thumbnailUrl)
+            assertEquals(result.analysis.metadata, capturedMetadata)
+        }
+    }
+
+    @Test
+    fun `oEmbed 401 and 403 degrade to VideoMetadata fallback when embedded metadata has no title`() = runBlocking {
+        val scenarios = listOf(
+            "OEMBED_HTTP_401" to null,
+            "OEMBED_HTTP_403" to null,
+            "OEMBED_HTTP_401" to EmbeddedVideoMetadata(title = null, channelTitle = "Kanal ohne Titel"),
+            "OEMBED_HTTP_403" to EmbeddedVideoMetadata(title = "   ", channelTitle = "Kanal"),
+        )
+
+        scenarios.forEach { (errorCode, embedded) ->
+            val pipeline = BriefingPipeline(
+                transcriptProvider = object : TranscriptProvider {
+                    override suspend fun fetch(
+                        videoId: String,
+                        preferredLanguages: List<String>,
+                    ): TranscriptFetchResult = TranscriptFetchResult.Success(
+                        document = transcript(videoId),
+                        embeddedMetadata = embedded,
+                    )
+                },
+                metadataProvider = object : MetadataProvider {
+                    override suspend fun fetch(videoId: String): MetadataFetchResult =
+                        MetadataFetchResult.Failure(errorCode)
+                },
+                briefingCreator = briefingCreator(mutableListOf()),
+            )
+
+            val result = pipeline.analyze("https://youtu.be/Rq5iOD-mcEI") as AnalysisResult.Success
+
+            assertEquals("YouTube-Video (?v=Rq5iOD-mcEI)", result.analysis.metadata.title)
+            assertEquals("", result.analysis.metadata.channelTitle)
+            assertEquals("", result.analysis.metadata.thumbnailUrl)
+            assertTrue(VideoMetadata.isFallbackVideoTitle("Rq5iOD-mcEI", result.analysis.metadata.title))
+        }
+    }
+
+    @Test
+    fun `oEmbed success takes precedence over embedded metadata`() = runBlocking {
+        val pipeline = BriefingPipeline(
+            transcriptProvider = object : TranscriptProvider {
+                override suspend fun fetch(
+                    videoId: String,
+                    preferredLanguages: List<String>,
+                ): TranscriptFetchResult = TranscriptFetchResult.Success(
+                    document = transcript(videoId),
+                    embeddedMetadata = EmbeddedVideoMetadata(
+                        title = "Innertube Titel",
+                        channelTitle = "Innertube Kanal",
+                    ),
+                )
+            },
+            metadataProvider = metadataProvider(mutableListOf()),
+            briefingCreator = briefingCreator(mutableListOf()),
+        )
+
+        val result = pipeline.analyze("https://youtu.be/Rq5iOD-mcEI") as AnalysisResult.Success
+
+        assertEquals("Testvideo", result.analysis.metadata.title)
+        assertEquals("Testkanal", result.analysis.metadata.channelTitle)
+        assertEquals("https://example.test/thumbnail.jpg", result.analysis.metadata.thumbnailUrl)
+    }
+
+    @Test
+    fun `non-auth oEmbed errors still fail pipeline without degrading`() = runBlocking {
+        val nonFallbackErrors = listOf(
+            "VIDEO_NOT_FOUND",
+            "OEMBED_HTTP_503",
+            "OEMBED_NETWORK_ERROR",
+            "OEMBED_MALFORMED_RESPONSE",
+        )
+
+        nonFallbackErrors.forEach { errorCode ->
+            val calls = mutableListOf<String>()
+            val pipeline = BriefingPipeline(
+                transcriptProvider = object : TranscriptProvider {
+                    override suspend fun fetch(
+                        videoId: String,
+                        preferredLanguages: List<String>,
+                    ): TranscriptFetchResult {
+                        calls += "transcript"
+                        return TranscriptFetchResult.Success(
+                            document = transcript(videoId),
+                            embeddedMetadata = EmbeddedVideoMetadata("Vorhandener Titel", "Kanal"),
+                        )
+                    }
+                },
+                metadataProvider = object : MetadataProvider {
+                    override suspend fun fetch(videoId: String): MetadataFetchResult {
+                        calls += "metadata"
+                        return MetadataFetchResult.Failure(errorCode)
+                    }
+                },
+                briefingCreator = briefingCreator(calls),
+            )
+
+            val result = pipeline.analyze("https://youtu.be/Rq5iOD-mcEI")
+
+            assertEquals(AnalysisResult.Failure(errorCode), result)
+            assertEquals(listOf("transcript", "metadata"), calls)
+        }
+    }
+
     private fun transcriptProvider(calls: MutableList<String>) = object : TranscriptProvider {
         override suspend fun fetch(
             videoId: String,

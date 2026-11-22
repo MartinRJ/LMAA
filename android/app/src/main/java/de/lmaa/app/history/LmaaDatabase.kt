@@ -16,6 +16,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import de.lmaa.app.VideoMetadata
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "videos")
@@ -176,6 +177,34 @@ internal data class BriefingDeleteTarget(
     val videoId: String,
 )
 
+internal fun mergeVideoEntity(existing: VideoEntity?, incoming: VideoEntity): VideoEntity {
+    if (existing == null) return incoming
+    val keepExistingTitle = existing.title.isNotBlank() &&
+        !VideoMetadata.isFallbackVideoTitle(existing.videoId, existing.title) &&
+        (incoming.title.isBlank() || VideoMetadata.isFallbackVideoTitle(incoming.videoId, incoming.title))
+    val resolvedTitle = if (keepExistingTitle) existing.title else incoming.title
+    val resolvedChannelTitle = if (incoming.channelTitle.isBlank() && existing.channelTitle.isNotBlank()) {
+        existing.channelTitle
+    } else {
+        incoming.channelTitle
+    }
+    val resolvedThumbnailUrl = if (incoming.thumbnailUrl.isBlank() && existing.thumbnailUrl.isNotBlank()) {
+        existing.thumbnailUrl
+    } else {
+        incoming.thumbnailUrl
+    }
+    return incoming.copy(
+        title = resolvedTitle,
+        channelId = incoming.channelId ?: existing.channelId,
+        channelTitle = resolvedChannelTitle,
+        publishedAtEpochMillis = incoming.publishedAtEpochMillis ?: existing.publishedAtEpochMillis,
+        durationIso8601 = incoming.durationIso8601 ?: existing.durationIso8601,
+        durationSeconds = incoming.durationSeconds ?: existing.durationSeconds,
+        thumbnailUrl = resolvedThumbnailUrl,
+        fetchedAtEpochMillis = maxOf(existing.fetchedAtEpochMillis, incoming.fetchedAtEpochMillis),
+    )
+}
+
 @Dao
 internal interface BriefingDao {
     @Query("SELECT * FROM briefings ORDER BY createdAtEpochMillis, id")
@@ -196,6 +225,17 @@ internal interface BriefingDao {
     @Upsert
     suspend fun upsertVideo(video: VideoEntity)
 
+    suspend fun upsertVideoPreservingMetadata(video: VideoEntity) {
+        val existing = video(video.videoId)
+        upsertVideo(mergeVideoEntity(existing, video))
+    }
+
+    @Query("UPDATE videos SET title = :title WHERE videoId = :videoId")
+    suspend fun updateVideoTitle(videoId: String, title: String): Int
+
+    @Query("UPDATE videos SET channelTitle = :channelTitle WHERE videoId = :videoId")
+    suspend fun updateVideoChannel(videoId: String, channelTitle: String): Int
+
     @Insert
     suspend fun insertTranscript(transcript: TranscriptEntity): Long
 
@@ -208,7 +248,7 @@ internal interface BriefingDao {
         transcript: TranscriptEntity,
         briefing: BriefingEntity,
     ): Long {
-        upsertVideo(video)
+        upsertVideoPreservingMetadata(video)
         val transcriptId = insertTranscript(transcript)
         return insertBriefing(briefing.copy(transcriptId = transcriptId))
     }
@@ -235,7 +275,7 @@ internal interface BriefingDao {
         briefing: BriefingEntity,
         completedAt: Long,
     ): Long {
-        upsertVideo(video)
+        upsertVideoPreservingMetadata(video)
         val transcriptId = insertTranscript(transcript)
         val briefingId = insertBriefing(briefing.copy(transcriptId = transcriptId))
         check(markAnalysisJobSucceeded(jobId, briefingId, completedAt) == 1) {
@@ -260,6 +300,29 @@ internal interface BriefingDao {
         """,
     )
     fun observeHistory(): Flow<List<BriefingHistoryRow>>
+
+    @Query(
+        """
+        SELECT b.id AS briefingId,
+               v.videoId AS videoId,
+               v.canonicalUrl AS canonicalUrl,
+               v.title AS title,
+               v.channelTitle AS channelTitle,
+               b.modelSnapshot AS model,
+               b.styleNameSnapshot AS styleName,
+               b.styleInstructionsSnapshot AS styleInstructions,
+               b.styleOutputLanguageSnapshot AS styleOutputLanguage,
+               t.languageCode AS transcriptLanguage,
+               t.provider AS transcriptProvider,
+               b.markdown AS markdown,
+               b.createdAtEpochMillis AS createdAtEpochMillis
+          FROM briefings b
+          JOIN videos v ON v.videoId = b.videoId
+          JOIN transcripts t ON t.id = b.transcriptId
+         WHERE b.id = :briefingId AND b.status = 'COMPLETED'
+        """,
+    )
+    fun observeBriefing(briefingId: Long): Flow<StoredBriefingRow?>
 
     @Query(
         """

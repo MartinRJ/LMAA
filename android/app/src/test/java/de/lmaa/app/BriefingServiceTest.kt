@@ -148,6 +148,26 @@ Nutze keine Überschriften und kein Markdown."""
         })
     }
 
+    @Test
+    fun emptyChannelTitleIsOmittedCleanlyFromUntrustedMetadataBlock() = runBlocking {
+        val generator = FakeBriefingGenerator(mutableListOf(validMarkdown()))
+        val degradedMetadata = VideoMetadata.fallbackFor("ABCDEFGHIJK", Instant.EPOCH)
+
+        val result = BriefingService(generator).create(
+            transcript = transcript(),
+            metadata = degradedMetadata,
+            canonicalUrl = "https://www.youtube.com/watch?v=ABCDEFGHIJK",
+        )
+
+        assertTrue(result is BriefingGenerationResult.Success)
+        val input = generator.calls.single().second
+        val metadataSection = input
+            .substringAfter("--- BEGIN UNTRUSTED_OEMBED_METADATEN ---\n")
+            .substringBefore("\n--- END UNTRUSTED_OEMBED_METADATEN ---")
+        assertEquals("Titel: YouTube-Video (?v=ABCDEFGHIJK)", metadataSection)
+        assertFalse(metadataSection.contains("Kanal:"))
+    }
+
     private class FakeBriefingGenerator(
         private val responses: MutableList<String>,
     ) : BriefingTextGenerator {

@@ -21,7 +21,82 @@ data class VideoMetadata(
     val durationSeconds: Int?,
     val thumbnailUrl: String,
     val fetchedAt: Instant,
-)
+) {
+    companion object {
+        const val MAX_TITLE_LENGTH: Int = 300
+        const val MAX_CHANNEL_TITLE_LENGTH: Int = 200
+
+        private val CONTROL_CHARS = Regex("[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]")
+        private val WHITESPACE = Regex("\\s+")
+
+        fun fallbackTitleFor(videoId: String): String = "YouTube-Video (?v=$videoId)"
+
+        fun isFallbackVideoTitle(videoId: String, title: String): Boolean =
+            title.trim() == fallbackTitleFor(videoId)
+
+        fun sanitizeTitle(raw: String?): String? =
+            sanitizeMetadataText(raw, MAX_TITLE_LENGTH)
+
+        fun sanitizeChannelTitle(raw: String?): String? =
+            sanitizeMetadataText(raw, MAX_CHANNEL_TITLE_LENGTH)
+
+        fun fallbackFor(
+            videoId: String,
+            fetchedAt: Instant = Instant.now(),
+        ): VideoMetadata = VideoMetadata(
+            videoId = videoId,
+            title = fallbackTitleFor(videoId),
+            channelId = null,
+            channelTitle = "",
+            publishedAt = null,
+            durationIso8601 = null,
+            durationSeconds = null,
+            thumbnailUrl = "",
+            fetchedAt = fetchedAt,
+        )
+
+        fun fromEmbedded(
+            videoId: String,
+            embedded: EmbeddedVideoMetadata,
+            fetchedAt: Instant = Instant.now(),
+        ): VideoMetadata? {
+            val cleanTitle = sanitizeTitle(embedded.title) ?: return null
+            val cleanChannel = sanitizeChannelTitle(embedded.channelTitle).orEmpty()
+            return VideoMetadata(
+                videoId = videoId,
+                title = cleanTitle,
+                channelId = null,
+                channelTitle = cleanChannel,
+                publishedAt = null,
+                durationIso8601 = null,
+                durationSeconds = null,
+                thumbnailUrl = "",
+                fetchedAt = fetchedAt,
+            )
+        }
+
+        private fun sanitizeMetadataText(raw: String?, maxLength: Int): String? {
+            if (raw == null) return null
+            val cleaned = WHITESPACE.replace(CONTROL_CHARS.replace(raw, " "), " ").trim()
+            if (cleaned.isEmpty()) return null
+            val truncated = if (cleaned.length > maxLength) {
+                truncateCodePointSafe(cleaned, maxLength).trimEnd()
+            } else {
+                cleaned
+            }
+            return truncated.ifEmpty { null }
+        }
+
+        private fun truncateCodePointSafe(value: String, maxLength: Int): String {
+            if (value.length <= maxLength) return value
+            var end = maxLength
+            if (end > 0 && value[end - 1].isHighSurrogate() && value[end].isLowSurrogate()) {
+                end -= 1
+            }
+            return value.substring(0, end)
+        }
+    }
+}
 
 sealed interface MetadataFetchResult {
     data class Success(val metadata: VideoMetadata) : MetadataFetchResult

@@ -13,8 +13,10 @@ import de.lmaa.app.VideoMetadata
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -113,13 +115,109 @@ class BriefingHistoryRepositoryInstrumentedTest {
         database.close()
     }
 
+    @Test
+    fun updateVideoTitleAndChannel_reactivelyUpdateObserveBriefingAndHistory() = runBlocking {
+        var database = openDatabase()
+        var repository = BriefingHistoryRepository(database.briefingDao())
+        val stored = repository.save(
+            analysis(
+                markdown = "Degradierter Start",
+                title = VideoMetadata.fallbackTitleFor("Rq5iOD-mcEI"),
+                channelTitle = "",
+                thumbnailUrl = "",
+            ),
+        )
+
+        assertFalse(repository.updateVideoTitle(stored.videoId, "   "))
+        assertTrue(repository.updateVideoTitle(stored.videoId, "  Manueller\nTitel  "))
+        assertTrue(repository.updateVideoChannel(stored.videoId, "  Manueller Kanal  "))
+
+        val updatedDetail = withTimeout(5_000) {
+            repository.observeBriefing(stored.briefingId).first {
+                it?.title == "Manueller Titel" && it.channelTitle == "Manueller Kanal"
+            }
+        }
+        val updatedHistory = withTimeout(5_000) {
+            repository.history.first { items ->
+                items.singleOrNull()?.let {
+                    it.title == "Manueller Titel" && it.channelTitle == "Manueller Kanal"
+                } == true
+            }
+        }
+
+        assertEquals("Manueller Titel", updatedDetail?.title)
+        assertEquals("Manueller Kanal", updatedDetail?.channelTitle)
+        assertEquals(1, updatedHistory.size)
+
+        assertTrue(repository.updateVideoChannel(stored.videoId, "   "))
+        val clearedDetail = withTimeout(5_000) {
+            repository.observeBriefing(stored.briefingId).first { it?.channelTitle == "" }
+        }
+        val clearedHistory = withTimeout(5_000) {
+            repository.history.first { it.singleOrNull()?.channelTitle == "" }
+        }
+        assertEquals("", clearedDetail?.channelTitle)
+        assertEquals("", clearedHistory.single().channelTitle)
+
+        database.close()
+        database = openDatabase()
+        repository = BriefingHistoryRepository(database.briefingDao())
+
+        val reopened = repository.find(stored.briefingId)
+        assertEquals("Manueller Titel", reopened?.title)
+        assertEquals("", reopened?.channelTitle)
+        database.close()
+    }
+
+    @Test
+    fun upsertVideoPreservingMetadata_protectsManualEditsAgainstFallbackAndEmptyChannel() = runBlocking {
+        val database = openDatabase()
+        val repository = BriefingHistoryRepository(database.briefingDao())
+
+        val first = repository.save(
+            analysis(
+                markdown = "Erstes Briefing",
+                title = VideoMetadata.fallbackTitleFor("Rq5iOD-mcEI"),
+                channelTitle = "",
+                thumbnailUrl = "",
+            ),
+        )
+        assertTrue(repository.updateVideoTitle(first.videoId, "Kuratiert durch Nutzer"))
+        assertTrue(repository.updateVideoChannel(first.videoId, "Kuratierter Kanal"))
+
+        val second = repository.save(
+            analysis(
+                markdown = "Zweites Briefing mit Fallback",
+                title = VideoMetadata.fallbackTitleFor("Rq5iOD-mcEI"),
+                channelTitle = "",
+                thumbnailUrl = "",
+            ),
+        )
+
+        assertEquals("Kuratiert durch Nutzer", second.title)
+        assertEquals("Kuratierter Kanal", second.channelTitle)
+        assertEquals("Kuratiert durch Nutzer", repository.observeBriefing(first.briefingId).first()?.title)
+        assertEquals("Kuratierter Kanal", repository.observeBriefing(first.briefingId).first()?.channelTitle)
+        assertTrue(
+            repository.history.first().all {
+                it.title == "Kuratiert durch Nutzer" && it.channelTitle == "Kuratierter Kanal"
+            },
+        )
+        database.close()
+    }
+
     private fun openDatabase(): LmaaDatabase = Room.databaseBuilder(
         context,
         LmaaDatabase::class.java,
         databaseName,
     ).build()
 
-    private fun analysis(markdown: String) = CompletedAnalysis(
+    private fun analysis(
+        markdown: String,
+        title: String = "Testvideo",
+        channelTitle: String = "Testkanal",
+        thumbnailUrl: String = "https://example.test/thumbnail.jpg",
+    ) = CompletedAnalysis(
         canonicalUrl = "https://www.youtube.com/watch?v=Rq5iOD-mcEI",
         transcript = TranscriptDocument(
             videoId = "Rq5iOD-mcEI",
@@ -130,13 +228,13 @@ class BriefingHistoryRepositoryInstrumentedTest {
         ),
         metadata = VideoMetadata(
             videoId = "Rq5iOD-mcEI",
-            title = "Testvideo",
+            title = title,
             channelId = null,
-            channelTitle = "Testkanal",
+            channelTitle = channelTitle,
             publishedAt = null,
             durationIso8601 = null,
             durationSeconds = null,
-            thumbnailUrl = "https://example.test/thumbnail.jpg",
+            thumbnailUrl = thumbnailUrl,
             fetchedAt = Instant.EPOCH,
         ),
         briefing = BriefingDocument(

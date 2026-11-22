@@ -13,6 +13,7 @@
     <string name="openai_key_operation_error">Der OpenAI-Key konnte nicht geändert werden.</string>
     <string name="secret_store_error">Der verschlüsselte Secret-Store ist nicht verfügbar.</string>
     <string name="cancel">Abbrechen</string>
+    <string name="ok">OK</string>
     <string name="save">Speichern</string>
     <string name="edit">Bearbeiten</string>
     <string name="delete">Löschen</string>
@@ -81,6 +82,11 @@
     <string name="briefing_detail_title">Briefing</string>
     <string name="briefing_detail_model">Modell: %1$s · Transkript: %2$s</string>
     <string name="briefing_detail_style">Stil: %1$s · Ausgabesprache: %2$s</string>
+    <string name="edit_video_title">Titel bearbeiten</string>
+    <string name="edit_video_channel">Kanal bearbeiten</string>
+    <string name="video_title_label">Titel</string>
+    <string name="video_channel_label">Kanal</string>
+    <string name="channel_placeholder_add">Kanal hinzufügen</string>
     <string name="back">Zurück</string>
     <string name="open_youtube_video">Video auf YouTube öffnen</string>
     <string name="copy_markdown">Markdown kopieren</string>
@@ -92,7 +98,6 @@
     <string name="briefing_delete_error">Das Briefing konnte nicht gelöscht werden.</string>
     <string name="history_title">Bisherige Briefings</string>
     <string name="history_empty">Noch keine Briefings gespeichert.</string>
-    <string name="history_item_meta">%1$s · Stil: %2$s · %3$s</string>
     <string name="duplicate_briefing_title">Für diese URL existiert schon ein Briefing. Neu erstellen?</string>
     <string name="duplicate_briefing_link">Briefing: %1$s · %2$s</string>
     <string name="create_again">Neu erstellen</string>

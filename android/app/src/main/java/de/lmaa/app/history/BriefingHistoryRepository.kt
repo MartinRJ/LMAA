@@ -1,7 +1,9 @@
 package de.lmaa.app.history
 
 import de.lmaa.app.CompletedAnalysis
+import de.lmaa.app.VideoMetadata
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,11 +73,26 @@ internal class BriefingHistoryRepository(
         return requireStoredBriefing(briefingId)
     }
 
+    fun observeBriefing(briefingId: Long): Flow<StoredBriefing?> =
+        dao.observeBriefing(briefingId).map { it?.toModel() }
+
     suspend fun find(briefingId: Long): StoredBriefing? =
         dao.findBriefing(briefingId)?.toModel()
 
     suspend fun findLatest(canonicalUrl: String): StoredBriefing? =
         dao.findLatestBriefing(canonicalUrl)?.toModel()
+
+    suspend fun updateVideoTitle(videoId: String, title: String): Boolean {
+        if (videoId.isBlank()) return false
+        val sanitized = VideoMetadata.sanitizeTitle(title) ?: return false
+        return dao.updateVideoTitle(videoId, sanitized) > 0
+    }
+
+    suspend fun updateVideoChannel(videoId: String, channelTitle: String): Boolean {
+        if (videoId.isBlank()) return false
+        val sanitized = VideoMetadata.sanitizeChannelTitle(channelTitle).orEmpty()
+        return dao.updateVideoChannel(videoId, sanitized) > 0
+    }
 
     suspend fun delete(briefingId: Long): Boolean =
         dao.deleteBriefingWithOwnedData(briefingId, System.currentTimeMillis())

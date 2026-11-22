@@ -24,8 +24,16 @@ data class TranscriptDocument(
     val characterCount: Int = rawContent?.length ?: segments.sumOf { it.text.length }
 }
 
+data class EmbeddedVideoMetadata(
+    val title: String?,
+    val channelTitle: String?,
+)
+
 sealed interface TranscriptFetchResult {
-    data class Success(val document: TranscriptDocument) : TranscriptFetchResult
+    data class Success(
+        val document: TranscriptDocument,
+        val embeddedMetadata: EmbeddedVideoMetadata? = null,
+    ) : TranscriptFetchResult
     data class Failure(val code: String) : TranscriptFetchResult
 }
 
@@ -100,14 +108,31 @@ internal object TranscriptJsonDecoder {
         }
         if (segments.isEmpty()) return TranscriptFetchResult.Failure("EMPTY_TRANSCRIPT")
 
+        val embeddedTitle = VideoMetadata.sanitizeTitle(root.optNullableString("video_title"))
+        val embeddedAuthor = VideoMetadata.sanitizeChannelTitle(root.optNullableString("video_author"))
+        val embeddedMetadata = if (embeddedTitle != null || embeddedAuthor != null) {
+            EmbeddedVideoMetadata(
+                title = embeddedTitle,
+                channelTitle = embeddedAuthor,
+            )
+        } else {
+            null
+        }
+
         return TranscriptFetchResult.Success(
-            TranscriptDocument(
+            document = TranscriptDocument(
                 videoId = root.getString("videoId"),
                 languageCode = root.getString("languageCode"),
                 isGenerated = root.getBoolean("isGenerated"),
                 provider = root.getString("provider"),
                 segments = segments,
             ),
+            embeddedMetadata = embeddedMetadata,
         )
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (isNull(key)) return null
+        return opt(key) as? String
     }
 }

@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,13 +76,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import de.lmaa.app.secrets.ProviderSecretStore
 import de.lmaa.app.share.IncomingShare
@@ -284,6 +291,7 @@ private fun LmaaApp(
     var regenerationUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var handledNavigationSequence by rememberSaveable { mutableLongStateOf(0L) }
     var detail by remember { mutableStateOf<StoredBriefing?>(null) }
+    var deletingDetailId by remember { mutableStateOf<Long?>(null) }
 
     var input by rememberSaveable { mutableStateOf("") }
     var localErrorCode by rememberSaveable { mutableStateOf<String?>(null) }
@@ -489,24 +497,33 @@ private fun LmaaApp(
         pauseJobsForFocus(targets)
     }
 
-    LaunchedEffect(detailId) {
+    LaunchedEffect(detailId, historyRepository) {
         val id = detailId
         if (id == null) {
             detail = null
         } else {
-            val loaded = try {
-                historyRepository.find(id)
+            try {
+                historyRepository.observeBriefing(id).collect { loaded ->
+                    if (loaded == null) {
+                        detail = null
+                        if (detailId == id) {
+                            detailId = null
+                            if (deletingDetailId != id) {
+                                localErrorCode = "BRIEFING_NOT_FOUND"
+                            }
+                        }
+                    } else {
+                        detail = loaded
+                    }
+                }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
-                null
-            }
-            if (loaded == null) {
                 detail = null
-                detailId = null
-                localErrorCode = "BRIEFING_NOT_FOUND"
-            } else {
-                detail = loaded
+                if (detailId == id) {
+                    detailId = null
+                    localErrorCode = "BRIEFING_NOT_FOUND"
+                }
             }
         }
     }
@@ -652,10 +669,42 @@ private fun LmaaApp(
                 destination = AppDestination.HOME
             },
             onDelete = {
+                val targetId = currentDetail.briefingId
                 appScope.launch {
-                    if (historyRepository.delete(currentDetail.briefingId)) {
-                        detail = null
-                        detailId = null
+                    deletingDetailId = targetId
+                    try {
+                        if (historyRepository.delete(targetId)) {
+                            detail = null
+                            if (detailId == targetId) {
+                                detailId = null
+                            }
+                        }
+                    } finally {
+                        if (deletingDetailId == targetId) {
+                            deletingDetailId = null
+                        }
+                    }
+                }
+            },
+            onUpdateTitle = { videoId, title ->
+                appScope.launch {
+                    try {
+                        historyRepository.updateVideoTitle(videoId, title)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        Unit
+                    }
+                }
+            },
+            onUpdateChannel = { videoId, channelTitle ->
+                appScope.launch {
+                    try {
+                        historyRepository.updateVideoChannel(videoId, channelTitle)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {
+                        Unit
                     }
                 }
             },
@@ -1460,13 +1509,10 @@ private fun HistoryItem(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = appendShortVideoQuery(
-                        metadata = stringResource(
-                            R.string.history_item_meta,
-                            item.channelTitle,
-                            item.styleName,
-                            formatHistoryTime(item.createdAtEpochMillis),
-                        ),
+                    text = formatHistoryItemMetadata(
+                        channelTitle = item.channelTitle,
+                        styleName = item.styleName,
+                        formattedTime = formatHistoryTime(item.createdAtEpochMillis),
                         videoId = item.videoId,
                     ),
                     style = MaterialTheme.typography.bodyMedium,
@@ -1476,6 +1522,11 @@ private fun HistoryItem(
     }
 }
 
+private enum class MetadataEditTarget {
+    TITLE,
+    CHANNEL,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BriefingDetailScreen(
@@ -1483,9 +1534,15 @@ private fun BriefingDetailScreen(
     onBack: () -> Unit,
     onRegenerate: () -> Unit,
     onDelete: () -> Unit,
+    onUpdateTitle: (videoId: String, title: String) -> Unit,
+    onUpdateChannel: (videoId: String, channelTitle: String) -> Unit,
 ) {
     val context = LocalContext.current
     var confirmDelete by rememberSaveable(briefing.briefingId) { mutableStateOf(false) }
+    var editingField by rememberSaveable(briefing.briefingId) {
+        mutableStateOf<MetadataEditTarget?>(null)
+    }
+    var editDraft by rememberSaveable(briefing.briefingId) { mutableStateOf("") }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1524,6 +1581,14 @@ private fun BriefingDetailScreen(
                             briefing = briefing,
                             onRegenerate = onRegenerate,
                             onRequestDelete = { confirmDelete = true },
+                            onEditTitle = {
+                                editDraft = briefing.title
+                                editingField = MetadataEditTarget.TITLE
+                            },
+                            onEditChannel = {
+                                editDraft = briefing.channelTitle
+                                editingField = MetadataEditTarget.CHANNEL
+                            },
                         )
                     }
                     Column(
@@ -1549,6 +1614,14 @@ private fun BriefingDetailScreen(
                         briefing = briefing,
                         onRegenerate = onRegenerate,
                         onRequestDelete = { confirmDelete = true },
+                        onEditTitle = {
+                            editDraft = briefing.title
+                            editingField = MetadataEditTarget.TITLE
+                        },
+                        onEditChannel = {
+                            editDraft = briefing.channelTitle
+                            editingField = MetadataEditTarget.CHANNEL
+                        },
                     )
                     SafeMarkdown(briefing.markdown)
                     BriefingChat(briefing)
@@ -1583,6 +1656,83 @@ private fun BriefingDetailScreen(
             },
         )
     }
+    val activeEditField = editingField
+    if (activeEditField != null) {
+        val dismissEdit = {
+            editingField = null
+            editDraft = ""
+        }
+        val isTitleEdit = activeEditField == MetadataEditTarget.TITLE
+        val canConfirm = !isTitleEdit || canSaveEditedVideoTitle(editDraft)
+        val submitEdit = {
+            if (canConfirm) {
+                val draftToSave = editDraft
+                editingField = null
+                editDraft = ""
+                if (isTitleEdit) {
+                    onUpdateTitle(briefing.videoId, draftToSave)
+                } else {
+                    onUpdateChannel(briefing.videoId, draftToSave)
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = dismissEdit,
+            title = {
+                Text(
+                    stringResource(
+                        if (isTitleEdit) {
+                            R.string.edit_video_title
+                        } else {
+                            R.string.edit_video_channel
+                        },
+                    ),
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = { next ->
+                        val maxInputLength = if (isTitleEdit) {
+                            VideoMetadata.MAX_TITLE_LENGTH * 2
+                        } else {
+                            VideoMetadata.MAX_CHANNEL_TITLE_LENGTH * 2
+                        }
+                        editDraft = next.take(maxInputLength)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            stringResource(
+                                if (isTitleEdit) {
+                                    R.string.video_title_label
+                                } else {
+                                    R.string.video_channel_label
+                                },
+                            ),
+                        )
+                    },
+                    singleLine = !isTitleEdit,
+                    maxLines = if (isTitleEdit) 4 else 1,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitEdit() }),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canConfirm,
+                    onClick = submitEdit,
+                ) {
+                    Text(stringResource(R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = dismissEdit) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1605,11 +1755,16 @@ private fun BriefingSummary(
     briefing: StoredBriefing,
     onRegenerate: () -> Unit,
     onRequestDelete: () -> Unit,
+    onEditTitle: () -> Unit,
+    onEditChannel: () -> Unit,
 ) {
     val openVideoLabel = stringResource(R.string.open_youtube_video)
     val copyMarkdownLabel = stringResource(R.string.copy_markdown)
     val shareBriefingLabel = stringResource(R.string.share_briefing)
     val deleteBriefingLabel = stringResource(R.string.briefing_delete_button)
+    val editTitleLabel = stringResource(R.string.edit_video_title)
+    val editChannelLabel = stringResource(R.string.edit_video_channel)
+    val hasChannel = briefing.channelTitle.isNotBlank()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1623,10 +1778,35 @@ private fun BriefingSummary(
                 text = briefing.title,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = editTitleLabel,
+                        onClick = onEditTitle,
+                    ),
             )
             Text(
-                text = briefing.channelTitle,
+                text = if (hasChannel) {
+                    briefing.channelTitle
+                } else {
+                    stringResource(R.string.channel_placeholder_add)
+                },
                 style = MaterialTheme.typography.titleMedium,
+                color = if (hasChannel) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = editChannelLabel,
+                        onClick = onEditChannel,
+                    ),
             )
             Text(
                 text = appendShortVideoQuery(
@@ -1744,6 +1924,24 @@ internal fun appendShortVideoQuery(metadata: String, videoId: String): String {
     return if (shortVideoQuery.isEmpty()) metadata else "$metadata · $shortVideoQuery"
 }
 
+internal fun formatHistoryItemMetadata(
+    channelTitle: String,
+    styleName: String,
+    formattedTime: String,
+    videoId: String,
+): String {
+    val parts = buildList {
+        channelTitle.trim().takeIf(String::isNotEmpty)?.let(::add)
+        styleName.trim().takeIf(String::isNotEmpty)?.let { add("Stil: $it") }
+        formattedTime.trim().takeIf(String::isNotEmpty)?.let(::add)
+        formatShortVideoQuery(videoId).takeIf(String::isNotEmpty)?.let(::add)
+    }
+    return parts.joinToString(" · ")
+}
+
+internal fun canSaveEditedVideoTitle(draft: String): Boolean =
+    VideoMetadata.sanitizeTitle(draft) != null
+
 internal fun matchesHistoryQuery(item: BriefingHistoryItem, query: String): Boolean {
     val term = query.trim()
     if (term.isEmpty()) return true
@@ -1754,7 +1952,10 @@ internal fun matchesHistoryQuery(item: BriefingHistoryItem, query: String): Bool
 
 internal fun buildBriefingExport(briefing: StoredBriefing): String = buildString {
     appendLine("Titel: ${briefing.title.asSingleLine()}")
-    appendLine("Kanal: ${briefing.channelTitle.asSingleLine()}")
+    val channel = briefing.channelTitle.asSingleLine()
+    if (channel.isNotEmpty()) {
+        appendLine("Kanal: $channel")
+    }
     appendLine("URL: ${briefing.canonicalUrl}")
     appendLine()
     appendLine("---")

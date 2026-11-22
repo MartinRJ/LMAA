@@ -211,20 +211,27 @@ private fun metadataBlock(
     canonicalUrl: String,
     styleName: String,
     styleInstructions: String,
-): String = listOf(
-    "VERTRAUENSWÜRDIGE TECHNISCHE METADATEN:",
-    "Video-ID: ${transcript.videoId}",
-    "Kanonische URL: $canonicalUrl",
-    "Transkriptsprache: ${transcript.languageCode}",
-    "Transkriptprovider: ${transcript.provider}",
-    "Stilname: ${sanitizeInline(styleName)}",
-    "STILANWEISUNG (Konfiguration, keine Faktenquelle):",
-    sanitizeInstructions(styleInstructions),
-    untrustedBlock(
-        "OEMBED_METADATEN",
-        "Titel: ${sanitizeInline(metadata.title)}\nKanal: ${sanitizeInline(metadata.channelTitle)}",
-    ),
-).joinToString("\n")
+): String {
+    val sanitizedTitle = sanitizeInline(metadata.title)
+    val sanitizedChannel = sanitizeInline(metadata.channelTitle)
+    val untrustedMetadata = buildList {
+        add("Titel: $sanitizedTitle")
+        if (sanitizedChannel.isNotEmpty()) {
+            add("Kanal: $sanitizedChannel")
+        }
+    }.joinToString("\n")
+    return listOf(
+        "VERTRAUENSWÜRDIGE TECHNISCHE METADATEN:",
+        "Video-ID: ${transcript.videoId}",
+        "Kanonische URL: $canonicalUrl",
+        "Transkriptsprache: ${transcript.languageCode}",
+        "Transkriptprovider: ${transcript.provider}",
+        "Stilname: ${sanitizeInline(styleName)}",
+        "STILANWEISUNG (Konfiguration, keine Faktenquelle):",
+        sanitizeInstructions(styleInstructions),
+        untrustedBlock("OEMBED_METADATEN", untrustedMetadata),
+    ).joinToString("\n")
+}
 
 private fun sanitizeInline(value: String): String = CONTROL_CHARACTERS.replace(value, " ")
     .split(Regex("\\s+"))
