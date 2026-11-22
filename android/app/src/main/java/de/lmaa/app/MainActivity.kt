@@ -37,14 +37,23 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +76,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1531,8 +1541,8 @@ private fun BriefingDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     BriefingSummary(
                         context = context,
@@ -1575,6 +1585,20 @@ private fun BriefingDetailScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailActionTooltip(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
+}
+
 @Composable
 private fun BriefingSummary(
     context: Context,
@@ -1582,6 +1606,19 @@ private fun BriefingSummary(
     onRegenerate: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
+    val openVideoLabel = stringResource(R.string.open_youtube_video)
+    val copyMarkdownLabel = stringResource(R.string.copy_markdown)
+    val shareBriefingLabel = stringResource(R.string.share_briefing)
+    val deleteBriefingLabel = stringResource(R.string.briefing_delete_button)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
                 text = briefing.title,
                 style = MaterialTheme.typography.headlineMedium,
@@ -1602,46 +1639,78 @@ private fun BriefingSummary(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Text(
-                text = stringResource(
-                    R.string.briefing_detail_style,
-                    briefing.styleName,
-                    briefing.styleOutputLanguage,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(
-                onClick = { openCanonicalVideo(context, briefing.canonicalUrl) },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.open_youtube_video))
+                Text(
+                    text = stringResource(
+                        R.string.briefing_detail_style,
+                        briefing.styleName,
+                        briefing.styleOutputLanguage,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                DetailActionTooltip(label = deleteBriefingLabel) {
+                    IconButton(
+                        onClick = onRequestDelete,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_action_delete),
+                            contentDescription = deleteBriefingLabel,
+                        )
+                    }
+                }
             }
-            OutlinedButton(
-                onClick = { copyBriefing(context, briefing) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.copy_markdown))
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            DetailActionTooltip(label = openVideoLabel) {
+                FilledIconButton(
+                    onClick = { openCanonicalVideo(context, briefing.canonicalUrl) },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_action_open_video),
+                        contentDescription = openVideoLabel,
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = { shareBriefing(context, briefing) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.share_briefing))
+            DetailActionTooltip(label = copyMarkdownLabel) {
+                OutlinedIconButton(
+                    onClick = { copyBriefing(context, briefing) },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_action_copy),
+                        contentDescription = copyMarkdownLabel,
+                    )
+                }
+            }
+            DetailActionTooltip(label = shareBriefingLabel) {
+                OutlinedIconButton(
+                    onClick = { shareBriefing(context, briefing) },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_action_share),
+                        contentDescription = shareBriefingLabel,
+                    )
+                }
             }
             OutlinedButton(
                 onClick = onRegenerate,
-                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.regenerate_active_style))
             }
-            TextButton(
-                onClick = onRequestDelete,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            ) {
-                Text(stringResource(R.string.briefing_delete_button))
-            }
+        }
+    }
 }
 
 private fun openCanonicalVideo(context: Context, canonicalUrl: String) {
