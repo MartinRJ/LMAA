@@ -1449,19 +1449,16 @@ private fun HistoryItem(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                val historyMeta = stringResource(
-                    R.string.history_item_meta,
-                    item.channelTitle,
-                    item.styleName,
-                    formatHistoryTime(item.createdAtEpochMillis),
-                )
-                val shortVideoQuery = formatShortVideoQuery(item.videoId)
                 Text(
-                    text = if (shortVideoQuery.isEmpty()) {
-                        historyMeta
-                    } else {
-                        "$historyMeta · $shortVideoQuery"
-                    },
+                    text = appendShortVideoQuery(
+                        metadata = stringResource(
+                            R.string.history_item_meta,
+                            item.channelTitle,
+                            item.styleName,
+                            formatHistoryTime(item.createdAtEpochMillis),
+                        ),
+                        videoId = item.videoId,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -1595,10 +1592,13 @@ private fun BriefingSummary(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                text = stringResource(
-                    R.string.briefing_detail_model,
-                    briefing.model,
-                    briefing.transcriptLanguage,
+                text = appendShortVideoQuery(
+                    metadata = stringResource(
+                        R.string.briefing_detail_model,
+                        briefing.model,
+                        briefing.transcriptLanguage,
+                    ),
+                    videoId = briefing.videoId,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -1610,14 +1610,6 @@ private fun BriefingSummary(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            val shortVideoQuery = formatShortVideoQuery(briefing.videoId)
-            if (shortVideoQuery.isNotEmpty()) {
-                Text(
-                    text = shortVideoQuery,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             Button(
                 onClick = { openCanonicalVideo(context, briefing.canonicalUrl) },
                 modifier = Modifier.fillMaxWidth(),
@@ -1676,6 +1668,11 @@ private fun shareBriefing(context: Context, briefing: StoredBriefing) {
 internal fun formatShortVideoQuery(videoId: String): String {
     val normalized = videoId.trim()
     return if (normalized.isEmpty()) "" else "?v=$normalized"
+}
+
+internal fun appendShortVideoQuery(metadata: String, videoId: String): String {
+    val shortVideoQuery = formatShortVideoQuery(videoId)
+    return if (shortVideoQuery.isEmpty()) metadata else "$metadata · $shortVideoQuery"
 }
 
 internal fun matchesHistoryQuery(item: BriefingHistoryItem, query: String): Boolean {

@@ -40,6 +40,30 @@ class ShortVideoQueryTest {
     }
 
     @Test
+    fun `appends short video query to metadata line when videoId is present`() {
+        assertEquals(
+            "Modell: gpt-5.6-sol · Transkript: de · ?v=JBZL_ln-k6k",
+            appendShortVideoQuery("Modell: gpt-5.6-sol · Transkript: de", "JBZL_ln-k6k"),
+        )
+        assertEquals(
+            "Modell: gpt-5.6-sol · Transkript: de · ?v=JBZL_ln-k6k",
+            appendShortVideoQuery("Modell: gpt-5.6-sol · Transkript: de", "  JBZL_ln-k6k "),
+        )
+    }
+
+    @Test
+    fun `keeps metadata line unchanged without trailing separator when videoId is blank`() {
+        assertEquals(
+            "Modell: gpt-5.6-sol · Transkript: de",
+            appendShortVideoQuery("Modell: gpt-5.6-sol · Transkript: de", ""),
+        )
+        assertEquals(
+            "Modell: gpt-5.6-sol · Transkript: de",
+            appendShortVideoQuery("Modell: gpt-5.6-sol · Transkript: de", "   "),
+        )
+    }
+
+    @Test
     fun `history search filter matches title, channel, videoId and short query`() {
         val item = historyItem()
 
