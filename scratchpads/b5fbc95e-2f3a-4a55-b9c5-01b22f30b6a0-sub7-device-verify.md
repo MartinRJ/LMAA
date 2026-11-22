@@ -18,11 +18,11 @@
 
 ## 2. Aktueller Repo-, Deploy- & Prozess-Stand
 
-- **Commit & Working Tree:** `f02f20f` (`lmaa-o3w` + `lmaa-8jz`, inkl. geänderter Chaquopy-Python-Bridge `lmaa_transcript.py`, 3-stufigem Metadaten-Fallback und Tap-to-Edit Room-Updates); kein Produkt-, Test- oder Dokucode durch diesen Subagenten verändert (`0 B` Code-Edits).
+- **Commit & Working Tree:** `676e990` (`lmaa-fwx`: „In YouTube öffnen“-Icon + platzneutrale asynchrone Titel-/Kanal-Vorschau im Home-Eingabefeld; keine Room-/Python-Änderung); kein Produkt-, Test- oder Dokucode durch diesen Subagenten verändert (`0 B` Code-Edits).
 - **Zielgerät:** Samsung Galaxy Tab S12+ (`SM-X846B`, Android 17 / SDK 37, Serial `R5GL83ZKLKZ`, Status `device`).
-- **Isolierte Instrumentierung (`connectedInstrumentedAndroidTest` gegen `de.lmaa.app.testbed`):** `BUILD SUCCESSFUL` (21s). XML-Report `TEST-SM-X846B - 17-_app-.xml`: 12 Suites, 33 Tests gesamt — 32 PASSED, 0 Failures, 0 Errors, 1 SKIPPED (`RapidApiLiveSmokeInstrumentedTest.configuredByok_fetchesTranscriptAndIncrementsLocalUsageExactlyOnce`, erwarteter Opt-in-Skip, 0 RapidAPI-Live-Quote verbraucht). Bestätigt grün: `BriefingHistoryRepositoryInstrumentedTest` (5/5 inkl. `updateVideoTitleAndChannel_reactivelyUpdateObserveBriefingAndHistory` und `upsertVideoPreservingMetadata_protectsManualEditsAgainstFallbackAndEmptyChannel`).
-- **Testbed-Cleanup:** `adb uninstall` für `de.lmaa.app.testbed` und `de.lmaa.app.testbed.test` meldete `DELETE_FAILED_INTERNAL_ERROR` (durch AGP/UTP bereits nach Testende entfernt); `pm list packages de.lmaa` bestätigt ausschließlich `package:de.lmaa.app`.
-- **Datenbewahrende Release-Installation:** Bereits gebaute signierte `android/app/build/outputs/apk/release/app-release.apk` (`28.930.213` Bytes / ~27,59 MiB) per `adb install -r` installiert (`Performing Streamed Install` -> `Success`, Exit 0). `dumpsys package de.lmaa.app` bestätigt `versionCode=3 minSdk=26 targetSdk=36`, `versionName=0.3.0`, `firstInstallTime=2026-10-12 17:32:17` unverändert (`ceDataInode=62535`, `deDataInode=62538`) und `lastUpdateTime=2026-11-22 04:44:31` aktualisiert (zuvor `2026-11-22 03:06:36`).
+- **Datenbewahrender Release-Deploy (`de.lmaa.app`):** Bereits gebaute signierte `android/app/build/outputs/apk/release/app-release.apk` (`28.930.213` Bytes / ~27,59 MiB, Mtime `2026-11-22 05:19:18`) per `adb install -r` installiert (`Performing Streamed Install` -> `Success`, Exit 0).
+- **Installations- & Bestandsdaten-Verifikation (read-only):** `pm list packages de.lmaa` zeigt ausschließlich `package:de.lmaa.app`. `dumpsys package de.lmaa.app` bestätigt `versionCode=3 minSdk=26 targetSdk=36`, `versionName=0.3.0`, `firstInstallTime=2026-10-12 17:32:17` unverändert, `ceDataInode=62535` & `deDataInode=62538` unverändert (BYOK & Room-Historie erhalten) und `lastUpdateTime=2026-11-22 05:21:42` aktualisiert (zuvor `2026-11-22 04:44:31`).
+- **Test- & Quotenstatus:** Letzter isolierter Gerätetestlauf (`de.lmaa.app.testbed`, Commit `f02f20f`, 12 Suites / 32 PASSED / 1 Opt-in-SKIPPED) unverändert gültig (keine Room-/Python-Änderung in `676e990`); 0 `connectedDebugAndroidTest`, 0 RapidAPI-Aufrufe.
 - **Aktive Hintergrundprozesse / Worker / Timer:** Keine.
 
 ## 3. Dauerhaft geltende Entscheidungen & harte Gates
@@ -34,12 +34,12 @@
 
 ## 4. Aktiver Fokus, Leitplanken & nächste Schritte
 
-- **Aktives Arbeitspaket:** Geräteverifikation von Commit `f02f20f` (`lmaa-o3w` + `lmaa-8jz`) auf `SM-X846B` (`R5GL83ZKLKZ`) — alle Prüfschritte erfolgreich abgeschlossen.
+- **Aktives Arbeitspaket:** Datenbewahrendes Release-Deploy von Commit `676e990` (`lmaa-fwx`) auf `SM-X846B` (`R5GL83ZKLKZ`) — abgeschlossen.
 - **Nächste konkrete Schritte:**
   1. Scratchpad mit `validate_scratchpad.py` prüfen (Exit 0).
   2. Kompakten Abschlussbericht per `send_message` an den Parent-Orchestrator (`b5fbc95e-2f3a-4a55-b9c5-01b22f30b6a0`) übermitteln.
 
 ## 5. Umgebungs-Quirks & Fallstricke
 
-- **Windows PowerShell 5.1:** Kein `&&` verwenden; Python-Aufrufe mit `$env:PYTHONUTF8="1"` und `-B`.
+- **Windows PowerShell 5.1:** Kein `&&` verwenden; `Select-Object`-Tabellenformatierung nicht mit nachfolgendem `Select-String` in derselben Pipeline mischen (`ForEach-Object { $_.Line }` nutzen). Python-Aufrufe mit `$env:PYTHONUTF8="1"` und `-B`.
 - **ADB-Lifecycle unter Windows/Antigravity:** `adb.exe` kann am Ende von `run_command` beendet werden; daher bei jedem ADB-/Gradle-Gerätebefehl im selben Befehl `& $adb start-server; Start-Sleep -Seconds 1` voranstellen.
