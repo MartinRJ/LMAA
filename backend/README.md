@@ -71,13 +71,18 @@ protokolliert.
 Diese Resultate reduzieren das fachliche Portierungsrisiko. Sie erfüllen nicht
 die Anforderungen LOC-001 und TRN-001 aus `docs/anforderungs-vv.md`.
 
-## Nicht mehr gültige Deployment-Artefakte
+## Entfernte Deployment-Artefakte & Status von `server.py`
 
-`Dockerfile`, `.dockerignore`, `server.py` und `run_local.ps1` stammen aus dem
-aufgehobenen Backend-Deploymentpfad. Sie werden nicht für den MVP verwendet und
-sollen in einem separaten Code-Cleanup entfernt oder in einen eindeutig
-bezeichneten Spike-Bereich verschoben werden. Bis dahin dürfen sie nicht als
-Betriebsanleitung interpretiert werden.
+Die unreferenzierten Deployment-Artefakte aus dem aufgehobenen
+Backend-Deploymentpfad (`Dockerfile`, `.dockerignore` und
+`scripts/run_local.ps1`) wurden entfernt.
+
+`src/lmaa_backend/server.py` (Adress-/Port-Validierung `runtime_address()`
+sowie Entry-Point in `pyproject.toml`) und `src/lmaa_backend/main.py`
+(FastAPI-Vertragstests in `tests/test_health.py` und
+`tests/test_briefing_api.py`) verbleiben ausschließlich als nicht
+bereitgestellter Referenz- und Testprototyp (`tests/test_server.py`). Sie sind
+weder Produktlaufzeit noch Betriebsanleitung.
 
 ## Abhängigkeiten
 

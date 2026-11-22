@@ -1,7 +1,8 @@
 # LMAA-Android-App
 
-Das Android-Gerüst nutzt Kotlin, Jetpack Compose/Material 3, minSdk 26 und
-targetSdk 36. Die Application ID ist vorläufig `de.lmaa.app`.
+Die Android-App (Release `0.3.0`) nutzt Kotlin, Jetpack Compose/Material 3,
+minSdk 26 und targetSdk 36. Die produktive Application ID lautet `de.lmaa.app`
+(Release-Cutover abgeschlossen).
 
 Die App ist die vollständige Produktlaufzeit. Sie darf keinen LMAA-eigenen
 Backend-Dienst voraussetzen. Der Primärtranskriptpfad ist mit Chaquopy
@@ -39,7 +40,7 @@ Schlüssel geschützt und im No-Backup-Bereich gespeichert.
 - Chaquopy 17.0.0, Python 3.10, ausschließlich `arm64-v8a`
 - `youtube-transcript-api==1.2.4` mit vollständig gepinnten Python-Abhängigkeiten
 - Proto DataStore 1.2.1, Protobuf 4.32.1 und Tink Android 1.23.0
-- Room 2.8.4 mit KSP 2.3.10 und exportiertem Schema 3
+- Room 2.8.4 mit KSP 2.3.10 und exportiertem Schema 4
 - WorkManager 2.11.2 für persistente, langlebige Analyseaufträge
 - OkHttp/MockWebServer 5.3.0 für direkte Provideradapter und Vertragstests
 
@@ -82,16 +83,23 @@ wurde vom Nutzer erfolgreich über Samsung Good Lock neben Quick Share,
 Telegram und Outlook angeheftet.
 
 Das Ergebnis erscheint in einer eigenen scrollbaren Detailansicht mit
-kanonischem Video-Intent, Kopieren, Teilen und bestätigtem Löschen. Copy und
-Share enthalten Titel, Kanal, kanonische URL und Markdown. Room speichert
-normalisierte Video-, Transkript- und Briefing-Daten; Stiltext, Ausgabesprache
-und Modell werden pro Briefing gesnapshottet. Vor einer erneuten Analyse
-verweist ein Dialog auf das neueste Briefing derselben URL. Zwei Analysen
-desselben Videos bleiben getrennte Datensätze. Die
-Historie und ihr Detail-View wurden nach APK-Update und Kaltstart ohne erneute
-Analyse geöffnet. Schema 3 liegt unter `app/schemas`; die Migration 1→3 ist
-durch einen datenbewahrenden Instrumentierungstest verifiziert. Jede spätere
-Änderung benötigt ebenfalls Migration plus Migrationstest.
+kanonischem Video-Intent, Kopieren, Teilen, persistentem Briefing-Chat und
+bestätigtem Löschen. Copy und Share enthalten Titel, Kanal, kanonische URL und
+Markdown. Room speichert normalisierte Video-, Transkript-, Briefing- und
+Chat-Daten (`chat_messages` mit FK-Cascade); Stiltext, Ausgabesprache und
+Modell werden pro Briefing gesnapshottet. Seit Release `0.3.0` unterstützt die
+App Live-Suche nach Titel/Kanal, gezielte Fragen vor der Modellphase,
+persistenten Briefing-Chat über WorkManager (inkl. optionaler Websuche mit
+Quellenlinks) sowie portablen, accountlosen Verlaufstransfer im
+`lmaa-history` v1 JSON-Format (App ↔ App ↔ Browser-Extension, Grenze 64 MiB).
+Vor einer erneuten Analyse verweist ein Dialog auf das neueste Briefing
+derselben URL. Zwei Analysen desselben Videos bleiben getrennte Datensätze.
+Die Historie und ihr Detail-View wurden nach APK-Update und Kaltstart ohne
+erneute Analyse geöffnet. Schema 4 liegt unter `app/schemas`; die Migrationen
+1→4 und 3→4 sind durch datenbewahrende Instrumentierungstests (isoliert über
+`de.lmaa.app.testbed`) sowie `python android/scripts/check-migration.py`
+verifiziert. Jede spätere Änderung benötigt ebenfalls Migration plus
+Migrationstest.
 
 Die eigene Settings-Ansicht verwaltet OpenAI- und RapidAPI-BYOK. RapidAPI ist
 als deklaratives Providerprofil mit `Aus`, `Nur als Fallback` und `RapidAPI
