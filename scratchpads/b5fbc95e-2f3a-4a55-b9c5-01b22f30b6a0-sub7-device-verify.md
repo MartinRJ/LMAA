@@ -18,11 +18,11 @@
 
 ## 2. Aktueller Repo-, Deploy- & Prozess-Stand
 
-- **Commit & Working Tree:** `676e990` (`lmaa-fwx`: „In YouTube öffnen“-Icon + platzneutrale asynchrone Titel-/Kanal-Vorschau im Home-Eingabefeld; keine Room-/Python-Änderung); kein Produkt-, Test- oder Dokucode durch diesen Subagenten verändert (`0 B` Code-Edits).
-- **Zielgerät:** Samsung Galaxy Tab S12+ (`SM-X846B`, Android 17 / SDK 37, Serial `R5GL83ZKLKZ`, Status `device`).
-- **Datenbewahrender Release-Deploy (`de.lmaa.app`):** Bereits gebaute signierte `android/app/build/outputs/apk/release/app-release.apk` (`28.930.213` Bytes / ~27,59 MiB, Mtime `2026-11-22 05:19:18`) per `adb install -r` installiert (`Performing Streamed Install` -> `Success`, Exit 0).
-- **Installations- & Bestandsdaten-Verifikation (read-only):** `pm list packages de.lmaa` zeigt ausschließlich `package:de.lmaa.app`. `dumpsys package de.lmaa.app` bestätigt `versionCode=3 minSdk=26 targetSdk=36`, `versionName=0.3.0`, `firstInstallTime=2026-10-12 17:32:17` unverändert, `ceDataInode=62535` & `deDataInode=62538` unverändert (BYOK & Room-Historie erhalten) und `lastUpdateTime=2026-11-22 05:21:42` aktualisiert (zuvor `2026-11-22 04:44:31`).
-- **Test- & Quotenstatus:** Letzter isolierter Gerätetestlauf (`de.lmaa.app.testbed`, Commit `f02f20f`, 12 Suites / 32 PASSED / 1 Opt-in-SKIPPED) unverändert gültig (keine Room-/Python-Änderung in `676e990`); 0 `connectedDebugAndroidTest`, 0 RapidAPI-Aufrufe.
+- **Commit & Working Tree:** Repo-HEAD `be11fb0` (APK-Code-Stand `676e990`); kein Produkt-, Test- oder Dokucode durch diesen Subagenten verändert (`0 B` Code-Edits).
+- **Aktuelles Zielgerät (Tab S7+ 5G):** Samsung Galaxy Tab S7+ 5G (`SM-T976B`, Android 13 / SDK 33, One UI `50101` / 5.1.1, Serial `R52R506XHVT`, Status `device`).
+- **Datenbewahrender Release-Deploy auf Tab S7+ 5G (`de.lmaa.app`):** Signierte `android/app/build/outputs/apk/release/app-release.apk` (`28.930.213` Bytes / ~27,59 MiB, Mtime `2026-11-22 05:19:18`) per `adb -s R52R506XHVT install -r` installiert (`Performing Streamed Install` -> `Success`, Exit 0).
+- **Vorher-/Nachher-Verifikation auf Tab S7+ 5G (read-only):** `pm list packages de.lmaa` zeigt ausschließlich `package:de.lmaa.app`. `dumpsys package de.lmaa.app`: `versionCode=3 minSdk=26 targetSdk=36`, `versionName=0.3.0`, `dataDir=/data/user/0/de.lmaa.app`, `firstInstallTime=2026-08-30 08:29:48` unverändert, `ceDataInode=2778103` unverändert (Bestandsdaten inkl. BYOK & Room-Historie erhalten), `lastUpdateTime` aktualisiert von `2026-11-08 19:26:34` -> `2026-11-22 07:56:32`. `cmd package resolve-activity` bestätigt `name=de.lmaa.app.MainActivity`, `launchMode=2` (`LAUNCH_SINGLE_TASK` / `singleTask`).
+- **Zweitgerät (Tab S12+ `R5GL83ZKLKZ`):** Zuvor auf denselben APK-Stand (`676e990`, `lastUpdateTime=2026-11-22 05:21:42`) datenbewahrend aktualisiert.
 - **Aktive Hintergrundprozesse / Worker / Timer:** Keine.
 
 ## 3. Dauerhaft geltende Entscheidungen & harte Gates
@@ -34,7 +34,7 @@
 
 ## 4. Aktiver Fokus, Leitplanken & nächste Schritte
 
-- **Aktives Arbeitspaket:** Datenbewahrendes Release-Deploy von Commit `676e990` (`lmaa-fwx`) auf `SM-X846B` (`R5GL83ZKLKZ`) — abgeschlossen.
+- **Aktives Arbeitspaket:** Datenbewahrendes Release-Deploy (`app-release.apk`, Code-Stand `676e990` / Repo-HEAD `be11fb0`) auf Samsung Galaxy Tab S7+ 5G (`R52R506XHVT`) — abgeschlossen.
 - **Nächste konkrete Schritte:**
   1. Scratchpad mit `validate_scratchpad.py` prüfen (Exit 0).
   2. Kompakten Abschlussbericht per `send_message` an den Parent-Orchestrator (`b5fbc95e-2f3a-4a55-b9c5-01b22f30b6a0`) übermitteln.
@@ -43,3 +43,4 @@
 
 - **Windows PowerShell 5.1:** Kein `&&` verwenden; `Select-Object`-Tabellenformatierung nicht mit nachfolgendem `Select-String` in derselben Pipeline mischen (`ForEach-Object { $_.Line }` nutzen). Python-Aufrufe mit `$env:PYTHONUTF8="1"` und `-B`.
 - **ADB-Lifecycle unter Windows/Antigravity:** `adb.exe` kann am Ende von `run_command` beendet werden; daher bei jedem ADB-/Gradle-Gerätebefehl im selben Befehl `& $adb start-server; Start-Sleep -Seconds 1` voranstellen.
+- **Android 13 vs. Android 17 (`cmd package resolve-activity`):** Android 13 gibt `launchMode=2` numerisch aus (`2` == `LAUNCH_SINGLE_TASK` / `singleTask`), Android 17 symbolisch als `launchMode=LAUNCH_SINGLE_TASK`; `dumpsys package` auf Android 13 zeigt `ceDataInode=...` (ohne separates `deDataInode`-Feld).
