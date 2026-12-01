@@ -92,30 +92,49 @@ verwendet der Chat das erhaltene Briefing und kennzeichnet die fehlende Quelle i
 Request. Neue Analysen speichern den vollständigen Quelltext. Android-Altdaten
 besitzen bereits Transkripttext/Segmente und benötigen keinen erneuten Abruf.
 
-## Funktionsvergleich
+## Funktionsvergleich (Stand 2026-12-01)
 
 | Funktion | Android | Extension |
 |---|---|---|
 | Gezielte Anweisung und zusätzlicher später normaler Abschluss | implementiert; atomare DB-Statusgrenze | implementiert; Gate vor Modellphase |
-| Chat, Verlauf, Retry, keine Chat-Zusammenfassung | Room + WorkManager | chrome.storage.local + expliziter Retry nach Tab-Neustart |
+| Chat, Verlauf, Retry, keine Chat-Zusammenfassung | Room + WorkManager (`BriefingChatWorker`) | chrome.storage.local + expliziter Retry nach Tab-Neustart |
 | Verlaufstransfer | gemeinsames JSON v1 | gemeinsames JSON v1 |
+| Live-Suche & Kurz-URL `?v=<videoId>` | History-Karten, Detail-Metazeile & Suche nach Titel, Kanal und Video-ID / `?v=<id>` (`lmaa-m2f`) | History, Detail & Suche nach Titel, Kanal und Video-ID / `?v=<id>` |
+| 3-stufiger Metadaten-Fallback bei oEmbed `401`/`403` | oEmbed → Innertube-`playerResponse` aus lokalem Chaquopy-Abruf (0 Extra-Requests) → Graceful Degradation `YouTube-Video (?v=<videoId>)` + leerer Kanal (`lmaa-o3w`) | oEmbed → Video-/Seiten-Metadaten → Graceful Degradation `YouTube-Video (?v=<videoId>)` + leerer Kanal |
+| Tap-to-Edit für Titel & Kanal im Detail-View | Modal (OK/Abbrechen) + sofortiges Room-Update (`updateVideoTitle`/`updateVideoChannel`) mit Live-Sync über Detail, History, Suche & Export (`lmaa-8jz`) | direkte Bearbeitung von Titel & Kanal im Detail-View mit Live-Sync über Detail, History, Suche & Export |
+| Fokus-Schutz beim Briefing-Abschluss & parallele Aufträge | `singleTask`, `PendingShareQueue`, `PendingDuplicateQueue`, `AnalysisAutoOpenPolicy` (kein Übersteuern eines gelesenen Briefings), per-Job `BriefingAnalysisWorker` (`lmaa-atw`) + Laufend-Hinweis (`lmaa-ncx`) | Fokus-Schutz beim Briefing-Abschluss (kein Übersteuern eines gerade gelesenen Briefings) |
+| URL-Feld-Vorschau & „In YouTube öffnen“-Icon | `trailingIcon` (kanonische HTTPS-URL) + `0 dp` platzneutrale asynchrone Label-Vorschau über `VideoPreviewLoader` (`lmaa-fwx`) | Open-Icon & URL-Vorschau im Eingabefeld |
+| Kompakter Porträt-Detail-Header | `FlowRow`-Icon-Aktionen mit `48 dp`-Touch-Targets & Tooltips (`lmaa-frk`) | kompakte Aktionsleiste im Seitenpanel |
 | Eigene Stile, geschützter Standard, Sprach-/Anweisungssnapshot | vorhanden; Cold-Start-Auswahl korrigiert | Schutz, Sprache, sichtbarer aktiver Stil ergänzt |
 | Zeitmarken | bestehender sicherer Renderer | einfache MM:SS/HH:MM:SS zusätzlich verlinkt; Code bleibt Text |
-| Neuerstellung, Kopieren, Teilen, Löschen | vorhanden | Neuerstellung und Teilen/Dateiexport ergänzt |
+| Neuerstellung, Kopieren, Teilen, Löschen | vorhanden (inkl. sauberer Leer-Kanal-Formatierung) | Neuerstellung und Teilen/Dateiexport ergänzt (inkl. sauberer Leer-Kanal-Formatierung) |
 | Lange Transkripte im Briefing | bestehendes Map-Reduce | stilgesteuertes Chunking ergänzt; Originalquelle bleibt erhalten |
 | RapidAPI | Profile inkl. einzelner Connect/Read/Write-Timeouts | POST-Body, Statuscodes, Antwortlimit, Gesamt-Timeout, eingeschränkter cURL-Import, Defaults und Zähler ergänzt |
-| Wiederaufnahme einer Analyse | WorkManager automatisch | gespeicherter Auftrag mit ursprünglichem Stil; explizites Fortsetzen nach Tab-Abbruch |
+| Wiederaufnahme einer Analyse | WorkManager automatisch (pro Job, `ExistingWorkPolicy.KEEP`) | gespeicherter Auftrag mit ursprünglichem Stil; explizites Fortsetzen nach Tab-Abbruch |
 | Secret-Speicher | Keystore/Tink | weiterhin persönlicher BYOK in lokalem Extension-Speicher |
 
 Browser-Fetch bietet keine getrennten Connect-/Read-/Write-Timeouts wie OkHttp.
 Browser-Clipboard, Teilen und Shortcuts folgen den jeweiligen Plattform-APIs.
 Eine Chrome-Extension kann Android WorkManager/Keystore nicht identisch abbilden.
 
-## Gerätetest und Release vom 2026-11-08
+## Stand vom 2026-11-22 bis 2026-12-01 (UX-, Stabilitäts- & Paritätsrunde)
 
-Galaxy Tab S12 (SM-X846B, Android 17): Die isolierte Gerätesuite meldete `OK (17 tests)`. Der Archiv-Wiederimport vergleicht Zeitstempel numerisch. Das mit demselben Zertifikat signierte Update auf 0.3.0 wurde über der bestehenden Installation gestartet. Für den Chat-Websuchstand bestanden 57 Android-JVM- und 21 Extension-Tests sowie der Browsertest mit Quellenlink nach Archivtransfer. Ein separater API-Live-Test mit öffentlicher Frage lieferte einen Suchaufruf und eine URL-Zitation.
+- **Android (Code-Stand `676e990`):** Alle 7 Nachzüge (`lmaa-atw`, `lmaa-ncx`,
+  `lmaa-m2f`, `lmaa-frk`, `lmaa-o3w`, `lmaa-8jz`, `lmaa-fwx`) umgesetzt und als
+  signiertes Update datenbewahrend auf **Galaxy Tab S12+ (Android 17)** und
+  **Galaxy Tab S7+ 5G (Android 13)** installiert. Verifiziert mit **139**
+  Android-JVM-Tests, **59** Python-Tests (Gesamtlauf inkl.
+  `android/app/src/test/python`) und **32** isolierten Gerätetests auf dem
+  Galaxy Tab S12+ (`de.lmaa.app.testbed`).
+- **Browser-Extension (`LMAA-Extension` @ `8294c29`):** Alle 6 Paritäts-Tickets
+  (`lmaa-m9w`, `lmaa-3nh`, `lmaa-6xb`, `lmaa-242`, `lmaa-h4l`, `lmaa-48s`)
+  umgesetzt; **53** Extension-Node-Tests bestanden plus manuelle Chrome-Abnahme.
 
-Der Stand mit Live-Suche und Importzählern wurde auf S7+ und S12+ als signiertes Update installiert. Auf dem S7+ bestanden 18 isolierte Gerätetests, darunter der Test zum vollständigen Zurückrollen eines Imports bei abweichendem Anbieter oder abweichender Sprache. Für die Extension bestanden 22 Node-Tests und der Browsertest. Der Nutzer bestätigte App → App, Extension → App und App → Extension sowie die Live-Suche im Browser.
+## Gerätetest und Release vom 2026-11-08 (historischer 0.3.0-Basisstand)
+
+Galaxy Tab S12 (SM-X846B, Android 17): Die isolierte Gerätesuite meldete `OK (17 tests)`. Der Archiv-Wiederimport vergleicht Zeitstempel numerisch. Das mit demselben Zertifikat signierte Update auf 0.3.0 wurde über der bestehenden Installation gestartet. Für den damaligen Chat-Websuchstand bestanden 57 Android-JVM- und 21 Extension-Tests sowie der Browsertest mit Quellenlink nach Archivtransfer. Ein separater API-Live-Test mit öffentlicher Frage lieferte einen Suchaufruf und eine URL-Zitation.
+
+Der damalige Stand mit Live-Suche und Importzählern wurde auf S7+ und S12+ als signiertes Update installiert. Auf dem S7+ bestanden 18 isolierte Gerätetests, darunter der Test zum vollständigen Zurückrollen eines Imports bei abweichendem Anbieter oder abweichender Sprache. Für die Extension bestanden damals 22 Node-Tests und der Browsertest. Der Nutzer bestätigte App → App, Extension → App und App → Extension sowie die Live-Suche im Browser.
 
 ## Frühere Prüfungen vor dem ersten Gerätetest
 

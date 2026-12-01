@@ -24,7 +24,12 @@ Server-, Cloud- oder Pro-Ausbaustufen dürfen diesen Pfad nicht verdrängen.
    innerhalb der APK. Dieser Gerätepfad ist auf dem Zieltablet verifiziert und
    bleibt vor jedem optionalen RapidAPI-Pfad auszuführen.
 4. YouTube oEmbed, OpenAI Responses und optional RapidAPI werden direkt von der
-   App über HTTPS aufgerufen. Es gibt keinen App→FastAPI-Produktvertrag.
+   App über HTTPS aufgerufen. Es gibt keinen App→FastAPI-Produktvertrag. Bei
+   `OEMBED_HTTP_401`/`403` greift ein 3-stufiger Metadaten-Fallback: (1) oEmbed
+   primär, (2) `video_title`/`video_author` aus dem im lokalen Chaquopy-Abruf
+   ohnehin geladenen Innertube-`playerResponse` (0 Extra-Requests, isoliert &
+   sanitisiert), (3) Graceful Degradation `YouTube-Video (?v=<videoId>)` + leerer
+   Kanal (`""`, kein Analyse-Abbruch, kein LLM-Titelraten).
 5. Das OpenAI-Modell heißt exakt `gpt-5.6-sol`. Nie still auf ein anderes
    Modell wechseln.
 6. OpenAI- und RapidAPI-Key verwenden persönliches BYOK und werden ausschließlich
@@ -89,9 +94,10 @@ Server-, Cloud- oder Pro-Ausbaustufen dürfen diesen Pfad nicht verdrängen.
    sie widerspruchsfrei?
 3. Nachweis festlegen: Welcher Test verifiziert die Umsetzung auf dem
    Zielgerät?
-4. Den kleinsten offenen lokalen vertikalen Teil umsetzen. Bis TRN-001
-   verifiziert ist, hat Chaquopy/`youtube-transcript-api` Vorrang vor
-   RapidAPI-, Backend- oder Komfortarbeit.
+4. Den kleinsten offenen lokalen vertikalen Teil umsetzen. Der lokale
+   Primärpfad (Chaquopy/`youtube-transcript-api`, TRN-001 ist auf dem Zieltablet
+   verifiziert) behält dauerhaft Vorrang vor RapidAPI-, Backend-Prototyp- oder
+   Komfortarbeit.
 5. Tests möglichst zuerst oder gemeinsam mit Produktionscode ergänzen.
 6. Formatter/Linter, Unit-Tests und betroffenen Build ausführen.
    Android-/Python-Bridgeänderungen zusätzlich auf dem echten Tablet prüfen.
@@ -157,6 +163,8 @@ Keine geschätzten Prozentwerte verwenden.
 | M3 – Stile und Fallback-Einstellungen | erledigt | 2026-08-30 | Settings, Stil-CRUD/-Snapshots, RapidAPI-BYOK/Opt-in/Zähler, Duplikathinweis und Briefing-Löschung sind auf Android 13 verifiziert. |
 | M4 – Härtung und APK | erledigt | 2026-08-30 | Fehlermatrix, zwölf isolierte Gerätetests, konfigurierbarer RapidAPI-Raw-E2E, Secret-Scan, RSA-4096-Release-Signing, Clean-Cutover sowie Icon/Theme-Smoke auf Android 13 bestanden. |
 | Post-MVP – YouTube-Linkregistrierung | erledigt | 2026-08-30 | Exaktes `ACTION_SEND`-/`text/plain`-Ziel positiv und alle erweiterten Typen/Actions negativ auf Android 13 verifiziert; Direct-Share-Versuch entfernt, LMAA erfolgreich per Samsung Good Lock angeheftet. |
+| Release 0.3.0 – Gezielte Fragen, Chat & portabler Verlauf | in Arbeit | 2026-11-08 | Room-Schema 4 (Migrationen `1→4` & `3→4`), gezielte Fragen, persistenter WorkManager-Chat inkl. `web_search`, Live-Suche und `lmaa-history` v1 Transfer auf S7+ & S12+ ausgerollt (18 isolierte S7+-Tests bestanden). Offen (`lmaa-x59`): 4 manuelle S7+-Restnachweise (`FOC-001`, `CHAT-001`, `INT-002`, `STY-003`). |
+| Post-0.3.0 – Parallele Shares, Metadaten-Fallback, UX & Extension-Parität | erledigt | 2026-12-01 | Alle 8 Android-Tickets (`lmaa-atw`, `lmaa-ncx`, `lmaa-m2f`, `lmaa-frk`, `lmaa-o3w`, `lmaa-8jz`, `lmaa-6yc`, `lmaa-fwx`; Code-Stand `676e990`, datenbewahrend auf Galaxy Tab S12+ & S7+ 5G installiert), alle 6 Extension-Tickets (`LMAA-Extension` @ `8294c29`, 53/53 Node-Tests + manuelle Chrome-Abnahme) und `BeadsTracker`-Cutover (`f73468f`) abgeschlossen; 139 Android-JVM-, 59 Python- und 32 isolierte S12+-Gerätetests bestanden. |
 
 ## Früh zu validierende Annahmen
 
@@ -174,9 +182,13 @@ Keine geschätzten Prozentwerte verwenden.
   Keyset-, Ciphertext- und Kaltstart-Smokes sind auf Android 13 bestanden.
 - Der direkte Android-Responses-Request mit exakt `gpt-5.6-sol`, `store=false`
   und leerer Toolliste ist auf dem Zieltablet praktisch verifiziert.
-- oEmbed-Felder Kanal-ID, Veröffentlichungsdatum und Dauer sind im MVP nullable.
-- Die vorläufige Application ID lautet `de.lmaa.app`; Release-Key und
-  endgültige ID folgen vor M4.
+- oEmbed-Felder Kanal-ID, Veröffentlichungsdatum und Dauer sind im MVP nullable;
+  gegen `OEMBED_HTTP_401/403` schützt seit 2026-11-22 der 3-stufige
+  Metadaten-Fallback (oEmbed → Innertube-`playerResponse` → Graceful Degradation)
+  plus Tap-to-Edit im Detail-View.
+- Die endgültige produktive Application ID lautet `de.lmaa.app`; der private
+  RSA-4096-Release-Key ist aktiv und seit dem Clean-Cutover auf den Zieltablets
+  produktiv im Einsatz (isolierte Instrumentierung läuft unter `de.lmaa.app.testbed`).
 
 ## Entscheidungsprotokoll
 
@@ -197,6 +209,8 @@ Keine geschätzten Prozentwerte verwenden.
 | 2026-08-30 | Nativer Compose-Markdown-Renderer | Zielgerätetest deckt Sicherheitsregeln, Code sowie horizontalen und vertikalen Scroll ab. |
 | 2026-08-30 | Isolierte Application ID für Instrumentierung | `de.lmaa.app.testbed` verhindert, dass reguläre Gerätetests BYOK und Room-Historie der täglichen App ersetzen. |
 | 2026-08-30 | Redaktionelle Promptvorgaben liegen im Default-Stil | Benutzerdefinierte Stile sollen Struktur und Ausgabe möglichst frei kontrollieren; nur technische Daten-/Sicherheitsgrenzen bleiben global. |
+| 2026-11-21 | `singleTask`, Queues & per-Job WorkManager für parallele Shares (`lmaa-atw`) | `PendingShareQueue`, `PendingDuplicateQueue`, `AnalysisAutoOpenPolicy` und per-Job `BriefingAnalysisWorker` (`ExistingWorkPolicy.KEEP`, best-effort Foreground-Service) verhindern History-Verlust bei parallelen Shares und schützen ein gerade gelesenes Briefing vor unerwartetem Auto-Open. |
+| 2026-11-22 | 3-stufiger Metadaten-Fallback & Tap-to-Edit (`lmaa-o3w`, `lmaa-8jz`) | oEmbed liefert bei einzelnen Videos HTTP `401`/`403`; Wiederverwendung von `video_title`/`video_author` aus dem lokal ohnehin geladenen Innertube-`playerResponse` (0 Extra-Requests) plus Platzhalter-Fallback und Tap-to-Edit in Room (ohne Schemaänderung über Version 4 hinaus) verhindert Analyse-Abbrüche ohne LLM-Titelraten. |
 
 ## Änderungsprotokoll
 
@@ -600,3 +614,58 @@ Android-Produktarchitektur.
   im Export und keine Änderung am automatischen Cloud-/D2D-Backup-Ausschluss.
   Exportdatei ist bewusst im Klartext, die UI nennt das vor dem Export.
 - Keine Live-Provideraufrufe, neuen Produkt-Dependencies oder Secret-Lesezugriffe.
+
+### 2026-11-21 bis 2026-12-01 – Parallele Shares, Metadaten-Fallback, UX-Feinschliff, Extension-Parität und Tracker-Cutover
+
+- Milestone/Scope: Post-0.3.0-Härtungs- und Paritätsrunde (`lmaa-atw`, `lmaa-ncx`,
+  `lmaa-m2f`, `lmaa-frk`, `lmaa-o3w`, `lmaa-8jz`, `lmaa-6yc`, `lmaa-fwx` in
+  `LMAA`; `lmaa-m9w`, `lmaa-3nh`, `lmaa-6xb`, `lmaa-242`, `lmaa-h4l`, `lmaa-48s`
+  in `LMAA-Extension`; zentraler `BeadsTracker`-Cutover `f73468f`).
+- Umgesetzt (Android-Code-Stand `676e990`, 0 neue Produkt-Dependencies, Room bleibt
+  Schema Version 4):
+  - `lmaa-atw`: `launchMode="singleTask"`, `PendingShareQueue`,
+    `PendingDuplicateQueue`, `AnalysisAutoOpenPolicy` (Fokus-Schutz: Auto-Open nur
+    bei ungestörter Startansicht), per-Job `BriefingAnalysisWorker`
+    (`ExistingWorkPolicy.KEEP`, best-effort Foreground-Service gegen Android-12+
+    `ForegroundServiceStartNotAllowedException`).
+  - `lmaa-ncx`: Schlichtes Hinweisbanner, wenn für die eingegebene URL bereits
+    eine Analyse läuft, ohne das Feld zwangsweise zu leeren; Deduplizierung von
+    Foreground-Updates.
+  - `lmaa-m2f`: Kurz-URL `?v=<videoId>` in History-Karten, Detail-Metazeile und
+    Live-Suche (filtert jetzt nach Titel, Kanal **und** Video-ID / `?v=<videoId>`).
+  - `lmaa-frk`: Kompakter Porträt-Detail-Header mit `FlowRow`-Icon-Aktionen
+    (`48 dp`-Touch-Targets + Tooltips).
+  - `lmaa-o3w`: 3-stufiger Metadaten-Fallback gegen `OEMBED_HTTP_401/403`
+    (oEmbed primär → `video_title`/`video_author` aus dem lokal ohnehin geladenen
+    Innertube-`playerResponse` in `lmaa_transcript.py` mit 0 Extra-Requests →
+    Graceful Degradation `YouTube-Video (?v=<videoId>)` + leerer Kanal `""`),
+    Überschreibschutz `upsertVideoPreservingMetadata` in `LmaaDatabase` und
+    saubere Leer-Kanal-Formatierung in History/Detail/Export.
+  - `lmaa-8jz`: Tap-to-Edit für Titel und Kanal (inkl. „Kanal hinzufügen“) im
+    Detail-View mit kompaktem Modal (OK/Abbrechen), sofortigem Room-Update
+    (`updateVideoTitle`/`updateVideoChannel`) und Live-Sync über Detail, History,
+    Suche und Export.
+  - `lmaa-fwx`: „In YouTube öffnen“-Icon als `trailingIcon` im Home-URL-Feld plus
+    `0 dp` platzneutrale asynchrone Titel-/Kanal-Vorschau im Feld-Label über
+    `VideoPreviewLoader` (Instant-Hit aus Room-History → `250 ms`-Debounce +
+    64er-LRU-Cache gegen oEmbed mit stiller Fehlerbehandlung).
+  - `lmaa-6yc`: Unreferenzierte Legacy-Backend-Deployment-Artefakte entfernt
+    (`Dockerfile`, `.dockerignore`, `backend/scripts/run_local.ps1`).
+  - Extension-Parität (`LMAA-Extension` @ `8294c29`): Alle 6 UX-/Paritäts-Tickets
+    abgeschlossen (`lmaa-ap8` als Won't Fix geschlossen).
+  - Tracker-Cutover (`f73468f`): Verweise auf das zentrale CLI unter
+    `..\BeadsTracker\scripts\tracker_cli.py --project lmaa` umgestellt.
+- Verifiziert mit: **139** Android-JVM-Tests, **59** Python-Tests (Gesamtlauf inkl.
+  `android/app/src/test/python`), **32** isolierte Gerätetests auf Galaxy Tab S12+
+  (`de.lmaa.app.testbed`), Android Lint, signierter Release-Build sowie **53**
+  Extension-Node-Tests + manuelle Chrome-Abnahme.
+- Manuell geprüft auf: Galaxy Tab S12+ (Android 17) und Galaxy Tab S7+ 5G
+  (Android 13) — signiertes Release-Update (`676e990`) datenbewahrend auf beiden
+  Tablets installiert.
+- Offen/Blocker: Drei verbleibende Betriebs-/QA-/Mess-Tasks im Beads-Board:
+  `lmaa-avw` (externes Backup von Keystore & `signing.properties`), `lmaa-x59`
+  (manuelle S7+-Restnachweise für `FOC-001`, `CHAT-001`, `INT-002`, `STY-003`)
+  und `lmaa-q9f` (Chaquopy-Kaltstart-/Speichermessung).
+- Relevante Entscheidung: Metadaten-Fallback und Tap-to-Edit nutzen die bestehenden
+  Spalten von Room-Schema 4 ohne Schemawechsel; alle 7 Android-Änderungen kamen
+  ohne neue Produkt-Dependencies aus.

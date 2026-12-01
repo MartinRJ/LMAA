@@ -7,8 +7,16 @@ minSdk 26 und targetSdk 36. Die produktive Application ID lautet `de.lmaa.app`
 Die App ist die vollständige Produktlaufzeit. Sie darf keinen LMAA-eigenen
 Backend-Dienst voraussetzen. Der Primärtranskriptpfad ist mit Chaquopy
 17/Python 3.10 und `youtube-transcript-api==1.2.4` direkt in dieses Android-Modul
-integriert und auf dem Zieltablet verifiziert. oEmbed, OpenAI Responses und der optionale
-RapidAPI-Fallback werden direkt aus Android über HTTPS aufgerufen.
+integriert und auf dem Zieltablet verifiziert. Metadaten (3-stufiger Fallback:
+YouTube oEmbed primär, bei `401`/`403` Innertube-`playerResponse` aus dem lokalen
+Chaquopy-Abruf ohne Extra-Request, sonst Graceful Degradation), OpenAI Responses
+und der optionale RapidAPI-Fallback werden direkt aus Android über HTTPS
+aufgerufen.
+
+Die interne Architektur verzichtet bewusst auf eine `ViewModel`-Zwischenschicht:
+`Jetpack Compose UI (MainActivity + Policies + VideoPreviewLoader) → Repositories /
+WorkManager (BriefingAnalysisWorker, BriefingChatWorker) → Room (LmaaDatabase) /
+Proto DataStore + Tink AEAD / Chaquopy-Python / direkte HTTPS-Adapter (OkHttp)`.
 
 Das UI verwendet ein eigenes Material-3-Schema aus Lavendel, Sage/Oliv und
 warmem Off-White mit separaten Light-/Dark-Rollen. Das Launcher-Asset ist ein
@@ -67,10 +75,26 @@ auf. Der Samsung-/YouTube-Sharesheet-Smoke ist ebenfalls bestanden.
 
 Die direkte URL-Eingabe arbeitet mit einer Host-Whitelist, akzeptiert nur die
 geplanten URL-Formen und konstruiert Providerrequests ausschließlich aus der
-validierten elfstelligen Video-ID. Ein einzelner Button sequenziert Linkprüfung,
-lokales Transkript, oEmbed, OpenAI und Room-Speicherung. `ACTION_SEND` aus der
-YouTube-App startet denselben Orchestrator automatisch und wird genau einmal
-konsumiert. Der manuelle Samsung-/YouTube-Sharesheet-Smoke ist bestanden.
+validierten elfstelligen Video-ID. Im Home-URL-Feld bietet ein „In YouTube
+öffnen“-`trailingIcon` direkten Zugriff auf die kanonische HTTPS-URL;
+`VideoPreviewLoader` blendet dabei mit `0 dp` vertikaler Mehrhöhe eine einzeilige
+asynchrone Titel-/Kanal-Vorschau im Feld-Label ein (Instant-Hit aus Room-History
+→ `250 ms`-Debounce + 64er-LRU-Cache gegen oEmbed mit stiller Fehlerbehandlung,
+`lmaa-fwx`). Läuft für die aktuell eingegebene URL bereits eine Analyse, zeigt ein
+schlichtes Hinweisbanner den laufenden Auftrag an, ohne das Eingabefeld
+zwangsweise zu leeren (`lmaa-ncx`).
+
+Ein einzelner Button sequenziert Linkprüfung, lokales Transkript, 3-stufige
+Metadatenauflösung, OpenAI und Room-Speicherung. Für parallele YouTube-Shares
+läuft `MainActivity` mit `launchMode="singleTask"`; eingehende `ACTION_SEND`-
+Intents werden über `PendingShareQueue` entgegengenommen und genau einmal
+konsumiert, Duplikat-Rückfragen über `PendingDuplicateQueue` geordnet. Jeder
+Auftrag startet einen eigenen `BriefingAnalysisWorker` (`ExistingWorkPolicy.KEEP`,
+best-effort Foreground-Service gegen Android-12+
+`ForegroundServiceStartNotAllowedException`). `AnalysisAutoOpenPolicy` schützt
+den Nutzerfokus und öffnet ein fertiges Briefing nur bei ungestörter Startansicht
+automatisch — ein gerade gelesenes Briefing wird nicht übersteuert (`lmaa-atw`).
+Der manuelle Samsung-/YouTube-Sharesheet-Smoke ist bestanden.
 
 Post-MVP wurde die Eingangsregistrierung bewusst minimal finalisiert: Das
 Manifest nimmt ausschließlich `ACTION_SEND` mit `text/plain` an. Laufzeit und
@@ -82,22 +106,40 @@ Praxistest vollständig entfernt. Die bevorzugte Position ist Systemzustand und
 wurde vom Nutzer erfolgreich über Samsung Good Lock neben Quick Share,
 Telegram und Outlook angeheftet.
 
-Das Ergebnis erscheint in einer eigenen scrollbaren Detailansicht mit
-kanonischem Video-Intent, Kopieren, Teilen, persistentem Briefing-Chat und
-bestätigtem Löschen. Copy und Share enthalten Titel, Kanal, kanonische URL und
-Markdown. Room speichert normalisierte Video-, Transkript-, Briefing- und
-Chat-Daten (`chat_messages` mit FK-Cascade); Stiltext, Ausgabesprache und
-Modell werden pro Briefing gesnapshottet. Seit Release `0.3.0` unterstützt die
-App Live-Suche nach Titel/Kanal, gezielte Fragen vor der Modellphase,
-persistenten Briefing-Chat über WorkManager (inkl. optionaler Websuche mit
-Quellenlinks) sowie portablen, accountlosen Verlaufstransfer im
-`lmaa-history` v1 JSON-Format (App ↔ App ↔ Browser-Extension, Grenze 64 MiB).
-Vor einer erneuten Analyse verweist ein Dialog auf das neueste Briefing
-derselben URL. Zwei Analysen desselben Videos bleiben getrennte Datensätze.
-Die Historie und ihr Detail-View wurden nach APK-Update und Kaltstart ohne
-erneute Analyse geöffnet. Schema 4 liegt unter `app/schemas`; die Migrationen
-1→4 und 3→4 sind durch datenbewahrende Instrumentierungstests (isoliert über
-`de.lmaa.app.testbed`) sowie `python android/scripts/check-migration.py`
+Das Ergebnis erscheint in einer eigenen scrollbaren Detailansicht mit kompaktem
+Porträt-Header (`FlowRow`-Icon-Aktionen mit `48 dp`-Touch-Targets und Tooltips,
+`lmaa-frk`), Kurz-URL `?v=<videoId>` in der Detail-Metazeile (und in
+History-Karten, `lmaa-m2f`), kanonischem Video-Intent, Kopieren, Teilen,
+persistentem Briefing-Chat (`BriefingChatWorker`) und bestätigtem Löschen. Copy
+und Share enthalten Titel, Kanal (falls vorhanden; bei leerem Kanal sauber ohne
+Trennzeichen-Artefakte formatiert), kanonische URL und Markdown.
+
+Gegen `OEMBED_HTTP_401`/`403` greift ein **3-stufiger Metadaten-Fallback**
+(`lmaa-o3w`): (1) YouTube oEmbed primär; (2) `video_title` und `video_author`
+direkt aus dem Innertube-`playerResponse`, den `lmaa_transcript.py` im lokalen
+Chaquopy-Abruf ohnehin lädt (0 Extra-Requests, isoliert & sanitisiert);
+(3) Graceful-Degradation-Sicherheitsnetz `YouTube-Video (?v=<videoId>)` + leerer
+Kanal (`""`, kein Analyse-Abbruch, kein LLM-Titelraten). `LmaaDatabase` schützt
+bestehende echte oder manuell editierte Metadaten vor Überschreiben
+(`upsertVideoPreservingMetadata`). Im Detail-View lassen sich Titel und Kanal
+(bzw. „Kanal hinzufügen“ bei leerem Kanal) direkt per **Tap-to-Edit** in einem
+kompakten Modal (OK/Abbrechen) anpassen (`updateVideoTitle`/`updateVideoChannel`,
+Live-Sync über Detail, History, Suche und Export, Schema bleibt Version 4,
+`lmaa-8jz`).
+
+Room speichert normalisierte Video-, Transkript-, Briefing- und Chat-Daten
+(`chat_messages` mit FK-Cascade); Stiltext, Ausgabesprache und Modell werden pro
+Briefing gesnapshottet. Seit Release `0.3.0` und dem Nachzug auf Code-Stand
+`676e990` unterstützt die App Live-Suche nach **Titel, Kanal und Video-ID /
+`?v=<videoId>`**, gezielte Fragen vor der Modellphase, persistenten Briefing-Chat
+über WorkManager (inkl. optionaler Websuche mit Quellenlinks) sowie portablen,
+accountlosen Verlaufstransfer im `lmaa-history` v1 JSON-Format (App ↔ App ↔
+Browser-Extension, Grenze 64 MiB). Vor einer erneuten Analyse verweist ein Dialog
+auf das neueste Briefing derselben URL. Zwei Analysen desselben Videos bleiben
+getrennte Datensätze. Die Historie und ihr Detail-View wurden nach APK-Update und
+Kaltstart ohne erneute Analyse geöffnet. Schema 4 liegt unter `app/schemas`; die
+Migrationen 1→4 und 3→4 sind durch datenbewahrende Instrumentierungstests
+(isoliert über `de.lmaa.app.testbed`) sowie `python android/scripts/check-migration.py`
 verifiziert. Jede spätere Änderung benötigt ebenfalls Migration plus
 Migrationstest.
 
@@ -129,12 +171,15 @@ nur als hellgrauer Basic-Tarif-Hinweis dargestellt; das gebuchte Kontingent ist
 der App nicht bekannt.
 
 Vor dem ersten Providerrequest legt die App einen `analysis_jobs`-Datensatz an.
-Ein eindeutig benannter WorkManager-`CoroutineWorker` führt die Pipeline mit
-Netzwerkbedingung und Foreground-Benachrichtigung aus. Resultat und erfolgreicher
+Pro Auftrag führt ein eindeutig benannter WorkManager-`CoroutineWorker`
+(`BriefingAnalysisWorker` mit `ExistingWorkPolicy.KEEP`, Netzwerkbedingung und
+best-effort Foreground-Benachrichtigung gegen Android-12+
+`ForegroundServiceStartNotAllowedException`) die Pipeline aus; persistente
+Chatantworten laufen analog über `BriefingChatWorker`. Resultat und erfolgreicher
 Jobstatus werden atomar gespeichert. Ein Force-Stop während `BRIEFING` stellte
 nach Kaltstart URL und Phase wieder her und erzeugte exakt einen neuen
 Historieneintrag. Abbruch in der UI markiert zuerst den Room-Job und storniert
-danach die WorkManager-Arbeit.
+danach die zugehörige WorkManager-Arbeit.
 
 Bei ausreichender effektiver Breite zeigen Home und Detail zwei getrennt
 scrollbare Bereiche. Bei 150-%-Systemschrift wird einspaltig mit gestapelten,
@@ -172,16 +217,22 @@ getrennte Eigenschaften sind.
 
 Gerätetesthinweis: Gradles UTP-Task `connectedDebugAndroidTest` kann die Daten
 der installierten Debug-App ersetzen. Er darf deshalb nicht gegen die täglich
-genutzte Installation mit BYOK/Room-Historie laufen. M4 stellt deshalb
-standardmäßig gegen `de.lmaa.app.testbed` zusammen. Dreizehn isolierte
-Instrumentierungstests liefen auf dem Zieltablet; der optionale RapidAPI-
-Live-Smoke war ohne explizites Instrumentierungsargument übersprungen. Für den
-einmaligen Live-Smoke wurde der Test gezielt gegen `debug` gebaut, verwendete
-den bereits in der App gespeicherten BYOK und erhöhte den lokalen Zähler exakt
-von 3 auf 4. Die Testbed-Pakete wurden danach entfernt. Nach dem Release-Cutover
-bestätigte ein weiterer Lauf im Modus `RapidAPI bevorzugt` die unveränderte Raw-
-Response-Übergabe bis zum gespeicherten Briefing und erhöhte den Stand auf 5/5;
-anschließend wurde `Nur als Fallback` wieder aktiviert.
+genutzte Installation mit BYOK/Room-Historie laufen. Die Variante `instrumented`
+zielt deshalb standardmäßig auf `de.lmaa.app.testbed`. Aktueller verifizierter
+Teststand (Code-Stand `676e990`, Stand 2026-12-01): **139** Android-JVM-Tests,
+**59** Python-Tests (Gesamtlauf inkl. `android/app/src/test/python`) und **32**
+isolierte Gerätetests auf dem Galaxy Tab S12+ (Android 17, `de.lmaa.app.testbed`;
+zuzüglich 18 isolierter S7+-Tests vom 2026-11-08). Das signierte Release-Update
+(`676e990`) wurde datenbewahrend auf Galaxy Tab S12+ (Android 17) und Galaxy Tab
+S7+ 5G (Android 13) installiert. Historischer M4-Live-Smoke-Nachweis: Dreizehn
+isolierte Instrumentierungstests liefen damals auf dem S7+; der optionale
+RapidAPI-Live-Smoke war ohne explizites Instrumentierungsargument übersprungen.
+Für den einmaligen Live-Smoke wurde der Test gezielt gegen `debug` gebaut,
+verwendete den bereits in der App gespeicherten BYOK und erhöhte den lokalen
+Zähler exakt von 3 auf 4. Die Testbed-Pakete wurden danach entfernt. Nach dem
+Release-Cutover bestätigte ein weiterer Lauf im Modus `RapidAPI bevorzugt` die
+unveränderte Raw-Response-Übergabe bis zum gespeicherten Briefing und erhöhte den
+Stand auf 5/5; anschließend wurde `Nur als Fallback` wieder aktiviert.
 
 ## Release-Signing
 

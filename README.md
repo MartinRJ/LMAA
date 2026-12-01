@@ -10,16 +10,16 @@ Galaxy Tab S7+ 5G mit Android 13 / One UI 5.1.1.
 > konfigurierbares Briefing erzeugt, Ergebnisse lokal historisiert und Markdown
 > teilen oder kopieren kann.
 
-## Android 0.3.0 · Stand vom 8. November 2026
+## Android 0.3.0 · Stand vom 1. Dezember 2026 (Code-Stand `676e990`)
 
-Unter **Bisherige Briefings → Titel oder Kanal suchen** filtert jede Eingabe die Liste sofort. Ein Teil des Titels oder Kanalnamens genügt. Groß- und Kleinschreibung spielen keine Rolle. Leere das Feld, um wieder alle Briefings zu sehen.
+Unter **Bisherige Briefings → Titel, Kanal oder Video-ID suchen** filtert jede Eingabe die Liste sofort. Ein Teil des Titels, Kanalnamens oder der Video-ID bzw. Kurz-URL (`?v=<videoId>`) genügt. Groß- und Kleinschreibung spielen keine Rolle. Leere das Feld, um wieder alle Briefings zu sehen.
 
 - **Gezielte Frage** neben „Briefing erstellen“ wartet auf deine Anweisung. Vor
   der Modellphase wird der normale Auftrag atomar gestoppt. Hat die Modellphase
   bereits begonnen, bleibt das normale Ergebnis zusätzlich in der Historie.
   Die Anweisung wird mit dem Stil im neuen Auftrag/Briefing gespeichert.
 - **Chat zum Briefing** speichert alle Nachrichten pro Briefing in Room und führt
-  Antworten über WorkManager aus. Der Request enthält das vollständige gespeicherte
+  Antworten über WorkManager (`BriefingChatWorker`) aus. Der Request enthält das vollständige gespeicherte
   Transkript und Briefing sowie den neuesten passenden Ausschnitt des Chats.
   Bei aktuellen Fragen kann der Chat im Web recherchieren. Quellenlinks bleiben auch beim Verlaufstransfer erhalten.
   Es gibt keine Chat-Zusammenfassung. Das konservative Eingabebudget beträgt
@@ -36,12 +36,46 @@ Unter **Bisherige Briefings → Titel oder Kanal suchen** filtert jede Eingabe d
   und erzeugen bei wiederholtem Import keine Duplikate. Widersprüchliche IDs oder
   ungültige Dateien werden als gesamte Transaktion zurückgewiesen. Grenze: 64 MiB.
   Die Erfolgsmeldung zählt neu angelegte Briefings und Chatnachrichten getrennt. Kommt beim Rückimport nur eine Antwort hinzu, erscheint **„Import abgeschlossen. Neue Briefings: 0 · Neue Chatnachrichten: 1“**. Eine abweichende Transkriptsprache oder ein anderer Anbieter für dieselbe Briefing-ID führt zum Abbruch des gesamten Imports.
-- Der ursprüngliche Share-Intent wird aus der Activity entfernt; Recents-Aufrufe
-  werden ignoriert, noch nicht verarbeitete Shares über Activity-Recreation erhalten.
-  Der Analysestart liest den aktiven Stil direkt aus Room statt aus einem eventuell
-  noch nicht geladenen Compose-State.
+- **Parallele Share-/Analyse-Jobs & Fokus-Schutz (`lmaa-atw`):** `MainActivity`
+  läuft mit `launchMode="singleTask"`. Eingehende Shares werden über
+  `PendingShareQueue` verlustfrei entgegengenommen (Recents-Aufrufe bleiben
+  ignoriert, noch nicht verarbeitete Shares überleben Activity-Recreation),
+  Duplikat-Rückfragen über `PendingDuplicateQueue` geordnet. Jeder Auftrag läuft
+  als eigener WorkManager-Job (`BriefingAnalysisWorker` mit `ExistingWorkPolicy.KEEP`
+  und best-effort Foreground-Service gegen Android-12+
+  `ForegroundServiceStartNotAllowedException`). `AnalysisAutoOpenPolicy` öffnet
+  ein fertiges Briefing nur bei ungestörter Startansicht automatisch und
+  übersteuert kein gerade gelesenes Briefing. Der Analysestart liest den aktiven
+  Stil direkt aus Room statt aus einem eventuell noch nicht geladenen Compose-State.
+- **Laufend-Hinweis am URL-Feld (`lmaa-ncx`):** Läuft für die aktuell eingegebene
+  URL bereits eine Analyse, zeigt ein schlichtes Hinweisbanner den laufenden
+  Auftrag an, ohne das Eingabefeld zwangsweise zu leeren.
+- **Kurz-URL `?v=<videoId>` (`lmaa-m2f`):** History-Karten und die Detail-Metazeile
+  zeigen die kompakte Kurz-URL `?v=<videoId>`; die Live-Suche filtert nach Titel,
+  Kanal **und** Video-ID / `?v=<videoId>`.
+- **Kompakter Porträt-Detail-Header (`lmaa-frk`):** Die Detailansicht gruppiert
+  Aktions-Icons platzsparend in einer `FlowRow` mit `48 dp`-Touch-Targets und
+  Tooltips (ohne zusätzliche Abhängigkeiten).
+- **3-stufiger Metadaten-Fallback gegen `OEMBED_HTTP_401/403` (`lmaa-o3w`):**
+  (1) Primär YouTube oEmbed; (2) bei `401`/`403` Übernahme von `video_title` und
+  `video_author` direkt aus dem Innertube-`playerResponse`, den `lmaa_transcript.py`
+  (`youtube-transcript-api==1.2.4`) im lokalen Chaquopy-Abruf ohnehin lädt
+  (0 Extra-Requests, isoliert & sanitisiert); (3) Graceful-Degradation-Sicherheitsnetz
+  `YouTube-Video (?v=<videoId>)` + leerer Kanal (`""`, kein Analyse-Abbruch, kein
+  LLM-Titelraten). `LmaaDatabase` schützt bestehende echte oder manuell editierte
+  Metadaten vor Überschreiben (`upsertVideoPreservingMetadata`); ein leerer Kanal
+  wird in History, Detail und Export sauber formatiert.
+- **Tap-to-Edit für Titel & Kanal im Detail-View (`lmaa-8jz`):** Tippen auf Titel
+  oder Kanal (bzw. „Kanal hinzufügen“ bei leerem Kanal) öffnet ein kompaktes Modal
+  (OK/Abbrechen) mit sofortigem Room-Update (`updateVideoTitle`/`updateVideoChannel`)
+  und Live-Sync über Detail, History, Suche und Export (Room-Schema bleibt Version 4).
+- **Home URL-Feld Open-Icon & platzneutrale Vorschau (`lmaa-fwx`):** Ein
+  „In YouTube öffnen“-Icon als `trailingIcon` öffnet die kanonische HTTPS-URL;
+  `VideoPreviewLoader` blendet bei `0 dp` vertikaler Mehrhöhe eine einzeilige
+  asynchrone Titel-/Kanal-Vorschau im Feld-Label ein (Instant-Hit aus Room-History →
+  `250 ms`-Debounce + 64er-LRU-Cache gegen oEmbed mit stiller Fehlerbehandlung).
 
-Das signierte Update wurde auf dem **Galaxy Tab S7+ (Android 13)** und dem **Galaxy Tab S12+ (Android 17)** über die bestehende App installiert. Auf beiden Geräten war das Suchfeld sichtbar. Auf dem S7+ bestand die isolierte Gerätesuite mit 18 Tests, einschließlich Datenbankmigration, Wiederimport und Abbruch bei widersprüchlichen Transkriptmetadaten. Der Verlaufstransfer wurde im persönlichen Einsatz von App zu App sowie in beiden Richtungen zwischen App und Extension bestätigt.
+Das signierte Update (Android-Code-Stand `676e990`) wurde auf dem **Galaxy Tab S12+ (Android 17)** und dem **Galaxy Tab S7+ 5G (Android 13)** datenbewahrend über die bestehende App installiert. Verifizierter Teststand: **139** Android-JVM-Tests, **59** Python-Tests (Gesamtlauf inkl. `android/app/src/test/python`), **32** isolierte S12+-Gerätetests auf `de.lmaa.app.testbed` (zuzüglich 18 isolierter S7+-Tests vom 2026-11-08) sowie **53** Extension-Node-Tests (`LMAA-Extension` @ `8294c29`). Der Verlaufstransfer wurde im persönlichen Einsatz von App zu App sowie in beiden Richtungen zwischen App und Extension bestätigt.
 
 Format und verbleibende Plattformunterschiede: [Verlauf und Chat](docs/verlauf-und-chat.md).
 
@@ -80,31 +114,39 @@ Bereits verifiziert:
 - Strikte YouTube-URL-Validierung und kanonische Video-URL.
 - Sicherer nativer Markdown-Renderer; Codeblöcke horizontal und lange Briefings
   vertikal auf dem Zieltablet scrollbar.
-- Schlüsselloser oEmbed-Metadatenpfad als Referenz.
+- Schlüsselloser Metadatenpfad mit 3-stufigem Fallback (YouTube oEmbed primär →
+  Innertube-`playerResponse` aus dem lokalen Chaquopy-Abruf bei `401`/`403` →
+  Graceful Degradation `YouTube-Video (?v=<videoId>)` + leerer Kanal `""`) und
+  Tap-to-Edit für Titel/Kanal im Detail-View.
 - Modellzugriff auf exakt `gpt-5.6-sol` und Map-Reduce-Promptlogik im
   Desktop-Referenzprototyp sowie direkt aus der Android-App.
 - Persönliches BYOK über verschlüsseltes Proto DataStore/Tink mit
   Android-Keystore-geschütztem Keyset; Kaltstart, feste `****`-Maske und leeres
   Ersetzungsfeld sind auf dem Zieltablet verifiziert. OpenAI- und RapidAPI-
   Verwaltung liegen in einer eigenen Settings-Ansicht, nicht im Home-View.
-- Vollständiger Gerätepfad URL → lokales Transkript → oEmbed →
-  `gpt-5.6-sol` → gerendertes Markdown ohne LMAA-Server.
+- Vollständiger Gerätepfad URL → lokales Transkript → 3-stufige Metadaten
+  (oEmbed/Innertube/Fallback) → `gpt-5.6-sol` → gerendertes Markdown ohne LMAA-Server.
 - Direkteingabe führt mit einer Nutzeraktion durch den vollständigen Pfad;
-  `ACTION_SEND` aus YouTube startet denselben Orchestrator ohne Folgeklick.
-- Fertige Briefings erscheinen in einer eigenen Detailansicht und werden mit
-  Video-/Transkript-/Stil-/Modell-Snapshots unveränderlich in Room gespeichert.
+  `ACTION_SEND` aus YouTube speist über `singleTask` und `PendingShareQueue`
+  denselben Orchestrator ohne Folgeklick — auch bei mehreren parallelen Shares.
+- Fertige Briefings erscheinen in einer eigenen Detailansicht (bei ungestörter
+  Startansicht per `AnalysisAutoOpenPolicy`, ohne ein gerade gelesenes Briefing zu
+  übersteuern) und werden mit Video-/Transkript-/Stil-/Modell-Snapshots
+  unveränderlich in Room gespeichert.
 - Die Historie ist nach Kaltstart offline verfügbar; zwei Analysen desselben
   Videos bleiben als getrennte Briefings erhalten. Vor einer erneuten Analyse
-  zeigt die App das neueste vorhandene Briefing antippbar an. Briefings können
+  zeigt die App das neueste vorhandene Briefing antippbar an (bei parallelen
+  Shares geordnet über `PendingDuplicateQueue`). Briefings können
   per Links-Swipe mit freigelegter Aktion oder bestätigt im Detail gelöscht werden.
 - Briefing-Stile besitzen CRUD, genau einen aktiven Stil, einen geschützten
   Standard und unveränderliche Stil-/Sprach-Snapshots pro Auftrag und Briefing.
   Benutzerdefinierte Stile bestimmen Inhalt, Auswahl, Struktur, Sprache und
   Ausgabeformat ohne global erzwungene Briefing-Überschriften.
 - Analyseaufträge werden vor dem ersten Providerrequest in Room gespeichert und
-  durch WorkManager 2.11.2 fortgesetzt. Ein Prozessabbruch während der
-  Briefingphase wurde auf dem Zieltablet mit exakt einem fertigen Historieneintrag
-  erfolgreich wiederaufgenommen.
+  durch WorkManager 2.11.2 pro Auftrag (`BriefingAnalysisWorker`,
+  `ExistingWorkPolicy.KEEP`, best-effort Foreground-Service) fortgesetzt. Ein
+  Prozessabbruch während der Briefingphase wurde auf dem Zieltablet mit exakt
+  einem fertigen Historieneintrag erfolgreich wiederaufgenommen.
 - Hoch-/Querformat, System-Dark-Mode und 150-%-Schriftgröße sind auf dem
   Zieltablet geprüft. Querformat verwendet getrennt scrollbare Arbeits-/Historien-
   beziehungsweise Aktions-/Markdown-Bereiche; große Schrift fällt kontrolliert
@@ -227,8 +269,22 @@ synthetische Fixtures und einen Mock-Webserver.
 
 ### Metadaten
 
-- YouTube oEmbed direkt aus der App und ohne API-Key aufrufen.
-- Nur Titel, Kanalname und HTTPS-Thumbnail übernehmen; Embed-HTML ignorieren.
+- **3-stufiger Metadaten-Fallback (ohne API-Key):**
+  1. **Stufe 1 (primär):** YouTube oEmbed direkt aus der App aufrufen; nur Titel,
+     Kanalname und HTTPS-Thumbnail übernehmen, Embed-HTML ignorieren.
+  2. **Stufe 2 (bei `OEMBED_HTTP_401` oder `OEMBED_HTTP_403`):** `video_title`
+     und `video_author` direkt aus dem Innertube-`playerResponse` übernehmen, den
+     `lmaa_transcript.py` (`youtube-transcript-api==1.2.4`) im lokalen
+     Chaquopy-Abruf ohnehin lädt (0 Extra-Requests, isoliert und sanitisiert).
+  3. **Stufe 3 (Graceful-Degradation-Sicherheitsnetz):** Falls weder oEmbed noch
+     Innertube-Metadaten verfügbar sind, wird `YouTube-Video (?v=<videoId>)` mit
+     leerem Kanal (`""`) verwendet — kein Analyse-Abbruch und kein LLM-Titelraten.
+- `LmaaDatabase` schützt bestehende echte oder manuell editierte Metadaten vor
+  einem Überschreiben durch Platzhalter (`upsertVideoPreservingMetadata`). Ein
+  leerer Kanal wird in History, Detail und Export sauber formatiert.
+- Titel und Kanal lassen sich im Detail-View direkt per Tap-to-Edit bearbeiten
+  (`updateVideoTitle`/`updateVideoChannel`, inkl. „Kanal hinzufügen“ bei leerem
+  Kanal) und synchronisieren sofort über Detail, History, Suche und Export.
 - Kanal-ID, Veröffentlichungsdatum und Dauer bleiben im MVP nullable.
 - Der vorhandene Data-API-v3-Prototyp ist nicht aktiv und kein MVP-Bestandteil.
 
@@ -265,27 +321,33 @@ synthetische Fixtures und einen Mock-Webserver.
 
 ### Historie, Stile und Export
 
-- Room ist die lokale Source of Truth für Videos, Transkripte, Briefings und
-  Stile.
+- Room ist die lokale Source of Truth für Videos, Transkripte, Briefings,
+  Chatnachrichten (`ChatMessageEntity`), Analyseaufträge und Stile.
 - Alte Briefings bleiben unveränderliche Snapshots von Stilname, Stiltext und
-  Modell.
+  Modell; Titel und Kanal des zugehörigen Video-Eintrags lassen sich im
+  Detail-View per Tap-to-Edit korrigieren oder ergänzen.
+- History-Karten und die Detail-Metazeile zeigen die Kurz-URL `?v=<videoId>`.
+  Die Live-Suche filtert sofort nach Titel, Kanal **und** Video-ID / `?v=<videoId>`.
 - Beim App-Update wird nur die aktuelle geschützte `Standard`-Definition auf die
   vollständige Default-Anweisung synchronisiert. Bereits gespeicherte Briefings
   und laufende Auftragssnapshots werden nicht nachträglich verändert.
 - Neuerstellung mit anderem Stil erzeugt immer einen neuen Briefing-Datensatz.
 - Existiert zur kanonischen URL bereits ein Briefing, zeigt die App vor einer
   erneuten manuellen/Share-Analyse das neueste Ergebnis mit Titel und Datum als
-  antippbaren Link. Eine explizite Neuerstellung aus dem Detail benötigt keine
-  zweite Bestätigung.
+  antippbaren Link (bei mehreren parallelen Shares geordnet über
+  `PendingDuplicateQueue`). Eine explizite Neuerstellung aus dem Detail benötigt
+  keine zweite Bestätigung.
 - Historieneinträge lassen sich per Links-Swipe und anschließender Aktion
   löschen. Im Detail verlangt „Briefing löschen“ immer die Bestätigung
-  „Löschen?“; nur dem Briefing gehörende verwaiste Transkript-/Videodaten werden
-  dabei mitbereinigt.
-- Detailansicht rendert Überschriften, Listen, Hervorhebung, Links, Zitate,
-  Inline-Code und Codeblöcke ohne HTML-Ausführung.
+  „Löschen?“; nur dem Briefing gehörende verwaiste Transkript-/Videodaten sowie
+  zugehörige Chatnachrichten (FK-Cascade) werden dabei mitbereinigt.
+- Detailansicht rendert Überschriften, Listen, Tabellen, Hervorhebung, Links,
+  Zitate, Inline-Code und Codeblöcke ohne HTML-Ausführung. Im Porträt-Header
+  liegen die Aktionen kompakt in einer `FlowRow` mit `48 dp`-Touch-Targets und
+  Tooltips.
 - Jedes Briefing bietet „Video auf YouTube öffnen“, Kopieren und Teilen als
-  `text/plain`. Copy und Share enthalten immer Titel, Kanalname, kanonische URL
-  und das vollständige Briefing-Markdown.
+  `text/plain`. Copy und Share enthalten immer Titel, Kanalname (falls vorhanden),
+  kanonische URL und das vollständige Briefing-Markdown.
 
 ### Nicht im ersten MVP
 
@@ -299,17 +361,21 @@ synthetische Fixtures und einen Mock-Webserver.
 
 ```text
 YouTube-App / Direkteingabe
-           │ ACTION_SEND oder URL
+           │ ACTION_SEND (singleTask + PendingShareQueue) oder URL
            ▼
 Android-App
-  Compose UI → ViewModel → Repository → Room
-                         │
-                         ├─ Chaquopy/Python
-                         │    └─ youtube-transcript-api → Primärtranskript
-                         │
-                         ├─ Kotlin-HTTPS → YouTube oEmbed → Metadaten
-                         ├─ Kotlin-HTTPS → OpenAI Responses → Markdown
-                         └─ Kotlin-HTTPS → RapidAPI → optionaler Fallback
+  Jetpack Compose UI (MainActivity + Policies + VideoPreviewLoader)
+           │
+           ▼
+  Repositories / WorkManager (BriefingAnalysisWorker, BriefingChatWorker)
+           │
+           ├─ Room (LmaaDatabase, Schema 4)
+           ├─ Proto DataStore + Tink AEAD (Android Keystore)
+           ├─ Chaquopy/Python
+           │    └─ youtube-transcript-api → Primärtranskript (+ Innertube-Metadaten-Fallback)
+           ├─ Direkte HTTPS-Adapter (OkHttp) → YouTube oEmbed → primäre Metadaten
+           ├─ Direkte HTTPS-Adapter (OkHttp) → OpenAI Responses → Markdown & Chat
+           └─ Direkte HTTPS-Adapter (OkHttp) → RapidAPI → optionaler Fallback
 ```
 
 ### Android und eingebettetes Python
@@ -318,15 +384,19 @@ Android-App
 - Chaquopy 17.0.0, Python 3.10 und ausschließlich die für das Zielgerät
   erforderliche ABI `arm64-v8a` zunächst im persönlichen Build.
 - Python-Quellen unter `android/app/src/main/python`; eine schmale Bridge gibt
-  ausschließlich normalisierte DTOs oder kontrollierte Fehlercodes an Kotlin
-  zurück.
+  ausschließlich normalisierte DTOs (inkl. optional isolierter Innertube-Metadaten
+  `video_title`/`video_author` als Fallback bei oEmbed `401`/`403`) oder
+  kontrollierte Fehlercodes an Kotlin zurück.
 - Python-/Netzwerkzugriffe nie auf dem Main Thread ausführen.
 - Chaquopy- und Paketinitialisierung, APK-Größe, Kaltstart und Speicherverbrauch
   auf dem Galaxy Tab messen.
-- WorkManager 2.11.2 führt fortsetzbare, eindeutig benannte Analyseaufträge mit
-  Netzwerkbedingung und Foreground-Benachrichtigung aus. Room speichert den
-  Auftragszustand vor externen Requests; Ergebnis und erfolgreicher Jobstatus
-  werden in einer Transaktion persistiert.
+- WorkManager 2.11.2 führt fortsetzbare Analyseaufträge pro Job
+  (`BriefingAnalysisWorker` mit eindeutigem Job-Namen, `ExistingWorkPolicy.KEEP`,
+  Netzwerkbedingung und best-effort Foreground-Benachrichtigung gegen Android-12+
+  `ForegroundServiceStartNotAllowedException`) sowie persistente Briefing-Chats
+  (`BriefingChatWorker`) aus. Room speichert den Auftragszustand vor externen
+  Requests; Ergebnis und erfolgreicher Jobstatus werden in einer Transaktion
+  persistiert.
 
 Chaquopy 17 unterstützt laut Hersteller AGP 7.3–9.2, Python 3.10–3.14 und
 minSdk 24. Das passt formal zu AGP 9.2.1, Python 3.10, minSdk 26 und dem
@@ -401,15 +471,18 @@ Entwicklungs-Smokes, bleiben ignoriert und dürfen nie in die APK gelangen.
 
 | Entität | Wesentliche Felder |
 |---|---|
-| `Video` | `videoId` (PK), `canonicalUrl`, `title`, `channelId?`, `channelTitle`, `publishedAt?`, `durationIso8601?`, `thumbnailUrl`, `fetchedAt` |
-| `Transcript` | `id`, `videoId` (FK), `provider` (`primary`/`rapidapi`), `languageCode`, `isGenerated`, `segmentsJson`, `plainText`, `fetchedAt` |
-| `BriefingStyle` | `id`, `name`, `instructions`, `outputLanguage`, `isActive`, `isBuiltIn`, Zeitstempel |
-| `Briefing` | `id`, `videoId` (FK), Stil-/Modell-Snapshots, `markdown`, `status`, `errorCode`, Zeitstempel |
-| `AnalysisJob` | UUID, kanonische URL, Status, Pipelinephase, Ergebnis-ID oder Fehlercode, Consume-Zeitpunkt, Zeitstempel |
-| `ProviderUsage` | `provider`, `month`, `attempts`, `successes`, letzter technischer Status |
+| `Video` (`videos`) | `videoId` (PK), `canonicalUrl`, `title`, `channelId?`, `channelTitle`, `publishedAt?`, `durationIso8601?`, `thumbnailUrl`, `fetchedAt` (mit Überschreibschutz `upsertVideoPreservingMetadata` und Tap-to-Edit `updateVideoTitle`/`updateVideoChannel`) |
+| `Transcript` (`transcripts`) | `id`, `videoId` (FK), `provider` (`primary`/`rapidapi`), `languageCode`, `isGenerated`, `segmentsJson`, `plainText`, `fetchedAt` |
+| `BriefingStyle` (`briefing_styles`) | `id`, `name`, `instructions`, `outputLanguage`, `isActive`, `isBuiltIn`, Zeitstempel |
+| `Briefing` (`briefings`) | `id`, `portableId`, `videoId` (FK), Stil-/Modell-Snapshots, `markdown`, `status`, `errorCode`, Zeitstempel |
+| `ChatMessageEntity` (`chat_messages`) | `id` (PK), `briefingId` (FK mit `CASCADE` auf `Briefing`), `role`, `content`, `ts`, `pending`, `errorCode` (ab Schema Version 4) |
+| `AnalysisJob` (`analysis_jobs`) | UUID, kanonische URL, Status, Pipelinephase, Ergebnis-ID oder Fehlercode, Consume-Zeitpunkt, Zeitstempel |
+| `ProviderUsage` (`provider_usage`) | `provider`, `month`, `attempts`, `successes`, letzter technischer Status |
 
-Room-Migrationen benötigen ab Schema-Version 1 einen Migrationstest. Weder
-Provider-Keys noch vollständige Providerantworten gehören in Room.
+Aktuelles Room-Schema ist **Version 4** (`LmaaDatabase`). Room-Migrationen
+benötigen ab Schema-Version 1 einen Migrationstest (aktuell verifiziert für
+`1→4` und `3→4`). Weder Provider-Keys noch vollständige Providerantworten
+gehören in Room.
 
 ## 5. Milestones
 
@@ -526,7 +599,8 @@ Raw-Response-Pfad bis zum gerenderten und persistierten Briefing.
 - Provideradapter verwenden synthetische Fixtures und MockWebServer.
 - Geräte-Smokes prüfen primäre Transcript-Arten, Shorts, lange Videos,
   Mobilfunk/WLAN, Prozessneustart und Scrollverhalten.
-- Datenbewahrende gezielte Instrumentierung prüft Schema-Migration 1→3,
+- Datenbewahrende gezielte Instrumentierung prüft die Schema-Migrationen 1→4
+  und 3→4 (Schema Version 4, zusätzlich über `python android/scripts/check-migration.py`),
   Job-Reopen und atomare Job-/Briefing-Persistenz, ohne die tägliche App-
   Installation zurückzusetzen.
 - Architekturtest stellt sicher, dass kein LMAA-eigener Host kontaktiert wird.

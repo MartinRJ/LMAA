@@ -13,26 +13,26 @@
     {
       "path": "AGENTS.md",
       "role": "policy",
-      "sha256": "740ed4046a107936ae4cbb0ab42dde5b5b42a2514d0ac9f8d6412a6a22806212",
-      "bytes": 39691
+      "sha256": "399aee3f37984163a5f565f6cd03e8683054657d3db36cc3e9424436eaabb7c6",
+      "bytes": 46002
     },
     {
       "path": "README.md",
       "role": "runbook",
-      "sha256": "fbe275153def22dfaf70f83bd1513375f6dda7918f105764280987644eca9308",
-      "bytes": 34850
+      "sha256": "9882d4c528fc36687c8c5aba4fc6ae380bb01f3908a152cdb03dcb0f075ea3e9",
+      "bytes": 40685
     },
     {
       "path": "docs/anforderungs-vv.md",
       "role": "task-index",
-      "sha256": "bdc3baeaf0117c08c1c320b937cd5cdc2a07730512b132321e34582585eb10b2",
-      "bytes": 21989
+      "sha256": "cf1d6fe21d090986010d5cb2b25145e3a491f8a6188fa93b68202dc2ee4aed05",
+      "bytes": 27140
     },
     {
       "path": "docs/verlauf-und-chat.md",
       "role": "domain",
-      "sha256": "5fb90234b8240fccd7d14d8ac0f6c4fd4536e735a938700f9b4ea4e2773a7f2a",
-      "bytes": 8963
+      "sha256": "15cffc276d2d6653e5778c79a19c9574c6b4f85dfca3eaa9640f13d2729ef8d5",
+      "bytes": 11460
     }
   ]
 }

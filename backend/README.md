@@ -66,7 +66,7 @@ protokolliert.
   Map-Reduce-Lauf mit exakt `gpt-5.6-sol`.
 - Referenz-Gesamtvertrag: oEmbed, 1.660 Transkriptsegmente und 12.388 Zeichen
   Markdown mit allen Pflichtüberschriften.
-- 50 Python-Tests, Ruff und Formatprüfung bestanden.
+- 59 Python-Tests im aktuellen CI-Gesamtlauf (`python -m pytest tests ../android/app/src/test/python`, inkl. Android-Python-Bridge-Tests unter `android/app/src/test/python`; 50 Python-Tests im historischen M0-Prototypstand), Ruff und Formatprüfung bestanden.
 
 Diese Resultate reduzieren das fachliche Portierungsrisiko. Sie erfüllen nicht
 die Anforderungen LOC-001 und TRN-001 aus `docs/anforderungs-vv.md`.
