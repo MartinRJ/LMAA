@@ -13,8 +13,8 @@
     {
       "path": "AGENTS.md",
       "role": "policy",
-      "sha256": "399aee3f37984163a5f565f6cd03e8683054657d3db36cc3e9424436eaabb7c6",
-      "bytes": 46002
+      "sha256": "c313e9447f847de5cc0acbfeef5399eba0bc6e6241a13ccc14839e9e1a5fbc90",
+      "bytes": 49595
     },
     {
       "path": "README.md",
@@ -25,8 +25,8 @@
     {
       "path": "docs/anforderungs-vv.md",
       "role": "task-index",
-      "sha256": "cf1d6fe21d090986010d5cb2b25145e3a491f8a6188fa93b68202dc2ee4aed05",
-      "bytes": 27140
+      "sha256": "b5fa1375ba17a84bdb135f1e4d19ed16d2e38ebeb267149c87c7efc83c66bb6f",
+      "bytes": 27184
     },
     {
       "path": "docs/verlauf-und-chat.md",

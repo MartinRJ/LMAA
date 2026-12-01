@@ -9,6 +9,76 @@ permissions:
   contents: read
 
 jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Room-Migrationsvertrag prüfen
+        run: python -B android/scripts/check-migration.py
+      - name: Secret-Guard über getrackte Dateien
+        run: |
+          python -B - <<'PY'
+          import fnmatch
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          paths = [p.decode("utf-8", errors="surrogateescape") for p in tracked if p]
+
+          forbidden_names = {
+              "openai api key.txt",
+              "youtube-transcripts key.txt",
+              "signing.properties",
+              ".env",
+          }
+          forbidden_globs = ("*.jks", "*.keystore", "*.p12")
+
+          content_rules = [
+              ("openai-project-key", re.compile("sk-" + "proj-" + r"[A-Za-z0-9_-]{20,}")),
+              ("openai-svcacct-key", re.compile("sk-" + "svcacct-" + r"[A-Za-z0-9_-]{20,}")),
+              (
+                  "pem-private-key",
+                  re.compile("-----" + "BEGIN " + r"(?:[A-Z0-9 ]+ )?" + "PRIVATE KEY" + "-----"),
+              ),
+          ]
+
+          violations = []
+          for rel in paths:
+              name_lower = Path(rel).name.lower()
+              if name_lower in forbidden_names:
+                  violations.append(f"forbidden secret file tracked: {rel}")
+                  continue
+              if name_lower.startswith(".env.") and name_lower != ".env.example":
+                  violations.append(f"forbidden env file tracked: {rel}")
+                  continue
+              if any(fnmatch.fnmatch(name_lower, pat) for pat in forbidden_globs):
+                  violations.append(f"forbidden keystore file tracked: {rel}")
+                  continue
+
+              file_path = Path(rel)
+              if not file_path.is_file():
+                  continue
+              data = file_path.read_bytes()
+              if b"\x00" in data:
+                  continue
+              text = data.decode("utf-8", errors="ignore")
+              for rule_name, pattern in content_rules:
+                  if pattern.search(text):
+                      violations.append(f"secret pattern '{rule_name}' matched in: {rel}")
+
+          if violations:
+              for entry in violations:
+                  print(f"FAIL: {entry}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"PASS: secret guard checked {len(paths)} tracked files with 0 violations.")
+          PY
   reference-backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20

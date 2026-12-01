@@ -14,6 +14,23 @@ Diese Datei gilt für das gesamte Repository. `README.md` und
 ASAP bedeutet: zuerst den vollständigen lokalen vertikalen Pfad liefern.
 Server-, Cloud- oder Pro-Ausbaustufen dürfen diesen Pfad nicht verdrängen.
 
+## Produktkontext & Brücke zu Scruncha
+
+- **Battle-Test-Rolle:** LMAA ist der persönliche Battle-Test-MVP für das
+  geplante produktive Nachfolgeprojekt **Scruncha** (`../Scruncha App`, Stand
+  März 2025: Konzept & Clickdummy).
+- **Wiederverwendbare Battle-Test-Bausteine:** Reale YouTube-Ingest-Härtung
+  (`OEMBED_HTTP_401`/`403`, 3-stufiger Metadaten-Fallback inkl. Innertube,
+  Langvideos/Chunking, RapidAPI-Fallback), Share-to-App-Lifecycle
+  (`ACTION_SEND`, Queues, Fokus-Schutz), die Trennung technischer
+  `UNTRUSTED`-Grenzen vs. freier Stil-/Persona-Prompts sowie das bewährte
+  AI-Engineering-Playbook.
+- **Klare Nicht-Ziele für LMAA (bewusst erst ab produktivem Scruncha):** Kein
+  Cloud-Backend, kein Multi-User/Auth/Billing/Ads, kein
+  Flutter-/Slideshow-/TTS-Umbau, kein generischer Web-Crawler, kein
+  Enterprise-SDL-/ISO-25010-/TCO-Apparat und keine schweren
+  CI-Mutation-Frameworks (`PIT`/`Stryker`).
+
 ## Verbindliche Architektur
 
 1. Die Produkt-App läuft ohne LMAA-eigenen Server, Hosting-Dienst, Domain oder
@@ -127,11 +144,18 @@ datenkritischen Umbauten — gilt verbindlich folgender 5-Stufen-Standard:
    Umsetzung durch klar abgegrenzte 1-Task-Subagenten (zuerst echte
    fehlschlagende Tests belegen, danach minimale Implementierung, anschließend
    volle Verifikation inkl. Lint, Build, Migrationsprüfung und Secret-Scan sowie
-   sauberer lokaler Commit ohne Push).
+   sauberer lokaler Commit ohne Push). Bei Änderungen an Security-, Parser-,
+   Rollback- oder Concurrency-Grenzen zusätzlich 2–3 gezielte manuelle
+   Mutation-Gegenproben durchführen (Guard/Grenzwert probeweise kippen → Test
+   muss rot werden) und im Testbericht dokumentieren.
 5. **Unabhängige Open-Ended 5er-Schwarm-Commit-Überprüfung:** Erneute Prüfung
    des fertigen Commits durch einen frischen 5er-Hydrogen-Schwarm nach demselben
    Qualitätsmerkmal-Prinzip; bei validen Befunden folgt eine gezielte
    TDD-Nachbesserung samt erneuter Verifikation.
+5b. **Optionales Cross-Model-Blind-Review bei Hochrisiko-Umbauten:** Für
+    Room-Migrationen, Secret-Store- oder Concurrency-Umbauten ein kurzes
+    unabhängiges Blind-Review über `codex.cmd` (anderer Anbieter, ohne vorherige
+    Urteile) nachschalten.
 
 Ergänzende Orchestrierungs- und Tracker-Referenzen: Der komprimierte
 Projekt-Digest steht in `PFLICHTLEKTUERE.md` (Quellen-Manifest:
@@ -141,6 +165,37 @@ Projekt-Digest steht in `PFLICHTLEKTUERE.md` (Quellen-Manifest:
 `..\BeadsTracker\scripts\tracker_cli.py` (kanonisch per `--project lmaa`; `-w`
 funktioniert weiterhin; `..\BeadsTracker` bleibt aus `LMAA` heraus strikt
 nur-lesend/ausführend).
+
+## Betriebs-, Secret- & Gesprächsregeln
+
+- **Geschützte Secret-Dateien & Modellpool:** Folgende Dateien sind strikt
+  geschützt und dürfen niemals gelesen, ausgegeben, geloggt, gescreenshottet
+  oder in APK, Git, `BuildConfig`, Fixtures oder Scratchpads aufgenommen
+  werden: `OpenAI API KEY.txt`, `youtube-transcripts Key.txt`,
+  `android/signing.properties`, `*.jks`, `*.keystore` und `.env`. Für den
+  OpenAI-Key ist ausschließlich das feste Modell `gpt-5.6-sol` zulässig.
+- **Windows PowerShell 5.1, Dateiformat & Tracker-Verbot:** Unter PowerShell 5.1
+  niemals `&&` verwenden (Befehle mit `;` trennen oder einzeln ausführen).
+  Python immer mit `$env:PYTHONUTF8="1"; $env:PYTHONDONTWRITEBYTECODE="1";
+  python -B ...` starten (`0` `__pycache__`). Alle geschriebenen Text-,
+  Markdown-, JSON- und Konfigurationsdateien strikt als `UTF-8` ohne BOM und
+  `LF`-only (`0` `\r\n`) speichern (Ausnahme: Windows-Skripte `.bat`/`.cmd`/`.ps1`
+  laut `.gitattributes`). **Niemals** `beads-web.exe --help` oder `--version`
+  aufrufen (startet einen Server-Prozess statt Hilfe auszugeben).
+- **Persönliche Gesprächsregel:** In einem menschlichen, natürlichen Ton
+  antworten. Ergebnisse von Subagenten für den Nutzer stets in eigenen,
+  verständlichen Worten zusammenfassen statt in knappen Agent-zu-Agent-Kürzeln.
+  Lässt der Nutzer bei kurzen, direkten Eingaben seine gewohnten
+  Höflichkeitsformen weg (möglicher Hinweis auf Überforderung), knapp und in
+  einfachen Worten antworten, das Wichtigste zuerst nennen und Raum für
+  Rückfragen lassen.
+- **Lokale vs. Cloud-Agentenprofile:** Lokal im Antigravity-Profil gelten der
+  3-Schichten-Lesepfad (`PFLICHTLEKTUERE.md` + Drift-Check → Scratchpad →
+  Originale On-Demand), reine Orchestrator-Rolle, 1-Task-Worker und der
+  `105s`-KV-Cache-Timer (`DurationSeconds: 105`). Bei einer etwaigen
+  Cloud-/Codex-Übergabe erfolgt ein explizites Handoff mit Quell-/Zielbranch,
+  Basis-Commit, Änderungsstand, Testbefehl und klar ausgewiesener offener
+  Zielgerät-Abnahme auf dem physischen Tablet.
 
 ## Statusdefinitionen
 
@@ -164,7 +219,7 @@ Keine geschätzten Prozentwerte verwenden.
 | M4 – Härtung und APK | erledigt | 2026-08-30 | Fehlermatrix, zwölf isolierte Gerätetests, konfigurierbarer RapidAPI-Raw-E2E, Secret-Scan, RSA-4096-Release-Signing, Clean-Cutover sowie Icon/Theme-Smoke auf Android 13 bestanden. |
 | Post-MVP – YouTube-Linkregistrierung | erledigt | 2026-08-30 | Exaktes `ACTION_SEND`-/`text/plain`-Ziel positiv und alle erweiterten Typen/Actions negativ auf Android 13 verifiziert; Direct-Share-Versuch entfernt, LMAA erfolgreich per Samsung Good Lock angeheftet. |
 | Release 0.3.0 – Gezielte Fragen, Chat & portabler Verlauf | in Arbeit | 2026-11-08 | Room-Schema 4 (Migrationen `1→4` & `3→4`), gezielte Fragen, persistenter WorkManager-Chat inkl. `web_search`, Live-Suche und `lmaa-history` v1 Transfer auf S7+ & S12+ ausgerollt (18 isolierte S7+-Tests bestanden). Offen (`lmaa-x59`): 4 manuelle S7+-Restnachweise (`FOC-001`, `CHAT-001`, `INT-002`, `STY-003`). |
-| Post-0.3.0 – Parallele Shares, Metadaten-Fallback, UX & Extension-Parität | erledigt | 2026-12-01 | Alle 8 Android-Tickets (`lmaa-atw`, `lmaa-ncx`, `lmaa-m2f`, `lmaa-frk`, `lmaa-o3w`, `lmaa-8jz`, `lmaa-6yc`, `lmaa-fwx`; Code-Stand `676e990`, datenbewahrend auf Galaxy Tab S12+ & S7+ 5G installiert), alle 6 Extension-Tickets (`LMAA-Extension` @ `8294c29`, 53/53 Node-Tests + manuelle Chrome-Abnahme) und `BeadsTracker`-Cutover (`f73468f`) abgeschlossen; 139 Android-JVM-, 59 Python- und 32 isolierte S12+-Gerätetests bestanden. |
+| Post-0.3.0 – Parallele Shares, Metadaten-Fallback, UX & Extension-Parität | erledigt | 2026-12-01 | Alle 8 Android-Tickets (`lmaa-atw`, `lmaa-ncx`, `lmaa-m2f`, `lmaa-frk`, `lmaa-o3w`, `lmaa-8jz`, `lmaa-6yc`, `lmaa-fwx`; Code-Stand `676e990`, datenbewahrend auf Galaxy Tab S12+ & S7+ 5G installiert), alle 6 Extension-Tickets (`LMAA-Extension` @ `fa95251`, Code-Basis `8294c29` + Doku-/Architektur-Sync, 53/53 Node-Tests + manuelle Chrome-Abnahme) und `BeadsTracker`-Cutover (`f73468f`) abgeschlossen; 139 Android-JVM-, 59 Python- und 32 isolierte S12+-Gerätetests bestanden. |
 
 ## Früh zu validierende Annahmen
 
@@ -651,7 +706,8 @@ Android-Produktarchitektur.
     64er-LRU-Cache gegen oEmbed mit stiller Fehlerbehandlung).
   - `lmaa-6yc`: Unreferenzierte Legacy-Backend-Deployment-Artefakte entfernt
     (`Dockerfile`, `.dockerignore`, `backend/scripts/run_local.ps1`).
-  - Extension-Parität (`LMAA-Extension` @ `8294c29`): Alle 6 UX-/Paritäts-Tickets
+  - Extension-Parität (`LMAA-Extension` @ `8294c29`, nachgezogener
+    Doku-/Architektur-Sync `fa95251`): Alle 6 UX-/Paritäts-Tickets
     abgeschlossen (`lmaa-ap8` als Won't Fix geschlossen).
   - Tracker-Cutover (`f73468f`): Verweise auf das zentrale CLI unter
     `..\BeadsTracker\scripts\tracker_cli.py --project lmaa` umgestellt.

@@ -205,7 +205,7 @@ Die signierte App 0.3.0 wurde am 2026-11-08 auf S7+ und S12+ über die bestehend
   - **139** Android-JVM-Tests bestanden.
   - **59** Python-Tests bestanden (Gesamtlauf inkl. `android/app/src/test/python` in CI).
   - **32** isolierte Gerätetests auf dem Galaxy Tab S12+ (Android 17, `de.lmaa.app.testbed`) bestanden.
-  - **53** Extension-Node-Tests (`LMAA-Extension` @ `8294c29`) bestanden + manuelle Chrome-Abnahme.
+  - **53** Extension-Node-Tests (`LMAA-Extension` @ `8294c29`, aktueller Doku-/Architektur-Sync `fa95251`) bestanden + manuelle Chrome-Abnahme.
   - Signiertes Release-Update (`676e990`) datenbewahrend auf Galaxy Tab S12+ (Android 17) und Galaxy Tab S7+ 5G (Android 13) installiert.
 - **Ehrlich offene Restpunkte:**
   - `lmaa-x59`: Die vier manuellen S7+-Restnachweise aus der Tabelle vom 2026-11-08 (`FOC-001` frühe/späte Bedienung & Recreation, `CHAT-001` Geräte-UI/Kaltstart/reale Modellantwort, `INT-002` Samsung-Recents-/Prozess-Recreation-Smoke, `STY-003` Geräte-Kaltstart mit aktivem Custom-Stil) stehen weiterhin aus.

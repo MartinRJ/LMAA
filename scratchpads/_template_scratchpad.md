@@ -22,13 +22,13 @@
 - **Branch & Working Tree:** `<Branch-Name>`, sauber / offene Pfade benennen.
 - **Beads-Defect-Tracker (`LMAA`-Board):** `http://127.0.0.1:3008` (Projekt-ID `a17475a5-a1c5-4db5-9276-ecee610204cf`, Präfix `lmaa`, Workspace `E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace`); aktiver Ticketstand benennen.
 - **Test- & Verifikationsstand:** Letzter verifizierter Prüflauf (JVM-Tests / isolierte `de.lmaa.app.testbed`-Instrumentierung / Lint / Build) und Ergebnis.
-- **Aktive Hintergrundprozesse / Worker / Timer:** Derzeit laufende Worker und zwingender `< 5m`-KV-Cache-Keepalive-/Watchdog-Timer (`schedule` mit `DurationSeconds: 240`, `TimerCondition: "any"` bzw. `"never"`, da KV-Cache-TTL = `5 Min.`).
+- **Aktive Hintergrundprozesse / Worker / Timer:** Derzeit laufende Worker und zwingender `105s`-KV-Cache-Keepalive-/Watchdog-Timer (`schedule` mit `DurationSeconds: 105`, `TimerCondition: "any"` bzw. `"never"`, da KV-Cache-TTL ca. `3–5 Min.`).
 
 ## 3. Dauerhaft geltende Entscheidungen & harte Gates
 
 - **Zero-Secret-Leakage:** Keine Secrets, API-Keys, Keystore-Daten, privaten Nutztexte oder rohen Loginhalte in dieses Scratchpad eintragen; niemals `OpenAI API KEY.txt`, `youtube-transcripts Key.txt`, Keystores oder `.env` lesen/loggen.
 - **Reiner Orchestrator-Modus (`0 B` eigene Produkt-/Testcode-Edits):** Änderungen erfolgen ausschließlich über klar geschnittene 1-Task-Worker ohne Datei-Overlap.
-- **Zwingender `< 5m`-Timer bei Subagenten-Nutzung (KV-Cache-TTL = 5 Min.) & Modellkonstanz:** Bei **jedem** Einsatz von Subagenten / Workern zwingend sofort einen `< 5m`-Timer (`schedule`, `DurationSeconds: 240`) setzen und bei länger laufenden Workern vor Ablauf erneuern; unnötige Modellwechsel in derselben Konversation vermeiden (KV-Cache-Miss).
+- **Zwingender `105s`-Timer bei Subagenten-Nutzung (KV-Cache-TTL ca. 3–5 Min.) & Modellkonstanz:** Bei **jedem** Einsatz von Subagenten / Workern zwingend sofort einen `105s`-Timer (`schedule`, `DurationSeconds: 105`) setzen und bei länger laufenden Workern bis Abschluss erneuern; unnötige Modellwechsel in derselben Konversation vermeiden (KV-Cache-Miss).
 - **Quellen-Vorrang & Test-Isolation:** Bei Widersprüchen zwischen `PFLICHTLEKTUERE.md` und einer Originalquelle gilt immer das Originaldokument. `connectedDebugAndroidTest` niemals gegen die tägliche Installation `de.lmaa.app` ausführen (immer isolierte Testvariante `de.lmaa.app.testbed` oder datenbewahrendes `adb install -r` + gezielte Instrumentation).
 - **Fremdrepo-Grenzen:** `..\BeadsTracker` und `..\Lambda` strikt nur-lesend; `..\CovidAmpel` absolutes Tabu (`0` Zugriffe).
 

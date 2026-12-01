@@ -30,11 +30,12 @@ android/**/build/
 *.apk
 *.aab
 
-# Betriebssystem / Editor
+# Betriebssystem / Editor / Agenten-Worktrees
 .DS_Store
 Thumbs.db
 *.iml
 work/
+.claude/worktrees/
 
 # Beads Defect-Tracker Workspace (isoliertes lokales .git + Embedded Dolt)
 defect_tracker_setup/staged_workspace/
