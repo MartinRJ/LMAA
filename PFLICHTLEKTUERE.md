@@ -27,11 +27,12 @@
   - Alle geschriebenen Markdown- und JSON-Dateien strikt als **UTF-8 ohne BOM** und **LF-only (`\n`, 0 CRLF)** speichern.
   - Chaquopy 17 ist mit Gradles Configuration Cache inkompatibel; dieser bleibt projektweit deaktiviert.
 - **Beads-Defect-Tracker (`LMAA`-Board) & Fremdrepo-Grenzen:**
-  - Board-URL: `http://127.0.0.1:3008` | Projekt-ID: `a17475a5-a1c5-4db5-9276-ecee610204cf` | Ticket-Präfix: `lmaa`
-  - Workspace: `E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace`
-  - CLI (ausschließlich lesend/ausführend via `-w` nach dem Subcommand): `$env:PYTHONUTF8="1"; python -B "E:\Eigene Dateien\Eigene Projekte\Lambda\defect_tracker_setup\scripts\tracker_cli.py" <befehl> -w "E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace"`
+  - Board-URL: `http://127.0.0.1:3008` | Projekt-ID: `a17475a5-a1c5-4db5-9276-ecee610204cf` | Projekt-Key / Präfix: `lmaa`
+  - Workspace (lokal in `LMAA`): `E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace`
+  - CLI (`BeadsTracker`, kanonisch per `--project lmaa`; explizites `-w "E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace"` funktioniert weiterhin): `$env:PYTHONUTF8="1"; $env:PYTHONDONTWRITEBYTECODE="1"; python -B "E:\Eigene Dateien\Eigene Projekte\BeadsTracker\scripts\tracker_cli.py" <befehl> --project lmaa`
+  - GUI-Wrapper (`AllSigned`-sicher) & Restore-Smoke: `E:\Eigene Dateien\Eigene Projekte\BeadsTracker\start-gui.cmd` / `stop-gui.cmd` (`stop-gui.cmd` erfordert `--port <PORT>`, für `:3008` zusätzlich `--confirm-prod-3008`; ohne Argumente Exit `2`) | `E:\Eigene Dateien\Eigene Projekte\BeadsTracker\scripts\restore_smoke.py`
   - **Hartes Verbot:** **NIEMALS** `beads-web.exe --help` oder `beads-web.exe --version` aufrufen (startet einen Server-Prozess statt Hilfe auszugeben).
-  - **Fremdrepo-Grenzen:** `..\Lambda` ist strikt **nur-lesend** (keine Schreibzugriffe); `..\CovidAmpel` ist **absolutes Tabu** (`0` Zugriffe jeder Art).
+  - **Fremdrepo-Grenzen:** `..\BeadsTracker` wird aus `LMAA` heraus ausschließlich **nur-lesend/ausführend** genutzt (keine Schreibzugriffe); `..\Lambda` bleibt strikt **nur-lesend** (keine Schreibzugriffe); `..\CovidAmpel` ist **absolutes Tabu** (`0` Zugriffe jeder Art).
 
 ## 3. Rollentrennung & Orchestrierungsmodus
 
@@ -61,4 +62,4 @@
 | MVP-Umfang, BYOK-Bedrohungsmodell, Datenmodell, Milestones, Teststrategie, Risiken oder Build-/Betriebskontext prüfen | `README.md` | `runbook` |
 | Anforderungs-V&V-Matrix (LOC/TRN/FAL/MET/AIG/SEC/DAT/UI/UX/HIS/STY/EXP/INT/TST/RES/COST/REL/FOC/CHAT/MIG), Nachweise oder offene Restpunkte abgleichen | `docs/anforderungs-vv.md` | `task-index` |
 | Portables Verlaufsformat (`lmaa-history` v1), Import-/Konfliktregeln, Briefing-Chat, WorkManager-Chat, `web_search` oder App↔Extension-Parität bearbeiten | `docs/verlauf-und-chat.md` | `domain` |
-| Beads-Defect-Tracker bedienen, Tickets anlegen/aktualisieren/filtern oder Board-Prozesse prüfen | `../Lambda/docs/DEFECT-TRACKER-HANDBUCH.md` *(strikt read-only!)* | `runbook` |
+| Beads-Defect-Tracker bedienen, Tickets anlegen/aktualisieren/filtern oder Board-Prozesse prüfen | `../BeadsTracker/docs/DEFECT-TRACKER-HANDBUCH.md` *(strikt read-only!)* | `runbook` |

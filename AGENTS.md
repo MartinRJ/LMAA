@@ -131,9 +131,10 @@ Ergänzende Orchestrierungs- und Tracker-Referenzen: Der komprimierte
 Projekt-Digest steht in `PFLICHTLEKTUERE.md` (Quellen-Manifest:
 `PFLICHTLEKTUERE-QUELLEN.json`), das Konversations- und Subagenten-Register in
 `Scratchpads.md`. Defect-Tracking läuft über das LMAA-Beads-Board im Workspace
-`defect_tracker_setup/staged_workspace` per explizitem `-w`-Flag über das
-read-only eingebundene CLI unter `..\Lambda` (`..\Lambda` bleibt strikt
-nur-lesend).
+`defect_tracker_setup/staged_workspace` über das zentrale CLI unter
+`..\BeadsTracker\scripts\tracker_cli.py` (kanonisch per `--project lmaa`; `-w`
+funktioniert weiterhin; `..\BeadsTracker` bleibt aus `LMAA` heraus strikt
+nur-lesend/ausführend).
 
 ## Statusdefinitionen
 

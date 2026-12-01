@@ -30,7 +30,7 @@
 - **Reiner Orchestrator-Modus (`0 B` eigene Produkt-/Testcode-Edits):** Änderungen erfolgen ausschließlich über klar geschnittene 1-Task-Worker ohne Datei-Overlap.
 - **Zwingender `< 5m`-Timer bei Subagenten-Nutzung (KV-Cache-TTL = 5 Min.) & Modellkonstanz:** Bei **jedem** Einsatz von Subagenten / Workern zwingend sofort einen `< 5m`-Timer (`schedule`, `DurationSeconds: 240`) setzen und bei länger laufenden Workern vor Ablauf erneuern; unnötige Modellwechsel in derselben Konversation vermeiden (KV-Cache-Miss).
 - **Quellen-Vorrang & Test-Isolation:** Bei Widersprüchen zwischen `PFLICHTLEKTUERE.md` und einer Originalquelle gilt immer das Originaldokument. `connectedDebugAndroidTest` niemals gegen die tägliche Installation `de.lmaa.app` ausführen (immer isolierte Testvariante `de.lmaa.app.testbed` oder datenbewahrendes `adb install -r` + gezielte Instrumentation).
-- **Fremdrepo-Grenzen:** `..\Lambda` strikt nur-lesend; `..\CovidAmpel` absolutes Tabu (`0` Zugriffe).
+- **Fremdrepo-Grenzen:** `..\BeadsTracker` und `..\Lambda` strikt nur-lesend; `..\CovidAmpel` absolutes Tabu (`0` Zugriffe).
 
 ## 4. Aktiver Fokus, Leitplanken & nächste Schritte
 
@@ -45,5 +45,5 @@
 
 - **Windows PowerShell 5.1:** Kein `&&` verwenden (immer `;` oder getrennte Befehle). Vor Python-Aufrufen stets `$env:PYTHONUTF8="1"` und `-B` setzen (`0` `__pycache__`).
 - **Dateiformat:** Alle geschriebenen Text-, Markdown- und JSON-Dateien strikt `UTF-8` ohne BOM und `LF`-only (`\n`, `0` CRLF) halten.
-- **Beads-CLI (`LMAA`):** Stets mit explizitem `-w`-Flag über `E:\Eigene Dateien\Eigene Projekte\Lambda\defect_tracker_setup\scripts\tracker_cli.py -w "E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace" ...` aufrufen; **niemals** `beads-web.exe --help` oder `--version` ausführen.
+- **Beads-CLI (`LMAA`):** Über `E:\Eigene Dateien\Eigene Projekte\BeadsTracker\scripts\tracker_cli.py <befehl> --project lmaa` aufrufen (explizites `-w "E:\Eigene Dateien\Eigene Projekte\LMAA\defect_tracker_setup\staged_workspace"` funktioniert weiterhin); **niemals** `beads-web.exe --help` oder `--version` ausführen.
 - **Gradle / Chaquopy:** Chaquopy 17 ist mit Gradles Configuration Cache inkompatibel (projektweit deaktiviert).

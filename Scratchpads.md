@@ -7,7 +7,7 @@ Dieses Register verwaltet die zustandsbasierten Konversations-Scratchpads für *
 - **3-Schichten-Lesepfad (Start & nach Komprimierung):**
   1. `PFLICHTLEKTUERE.md` ungekürzt lesen und Aktualität gegen `PFLICHTLEKTUERE-QUELLEN.json` via `pflichtlektuere_quellen.py check --root "."` prüfen (kein Voll-Reload aller Originale).
   2. Eigenes zustandsbasiertes Scratchpad (`scratchpads/<KONVERSATIONS-ID>.md`) lesen und alle 2–3 Runden sowie vor Übergabe, Unterbrechung, Komprimierung und Abschluss aktualisieren.
-  3. Originaldokumente (`AGENTS.md`, `README.md`, `docs/anforderungs-vv.md`, `docs/verlauf-und-chat.md`, read-only `../Lambda/docs/DEFECT-TRACKER-HANDBUCH.md`) gezielt On-Demand gemäß Routing-Tabelle in `PFLICHTLEKTUERE.md` laden oder als `benannten Lesesatz` an Worker delegieren.
+  3. Originaldokumente (`AGENTS.md`, `README.md`, `docs/anforderungs-vv.md`, `docs/verlauf-und-chat.md`, read-only `../BeadsTracker/docs/DEFECT-TRACKER-HANDBUCH.md`) gezielt On-Demand gemäß Routing-Tabelle in `PFLICHTLEKTUERE.md` laden oder als `benannten Lesesatz` an Worker delegieren.
 - **Zwingender `105s`-KV-Cache-Timer & Modellkonstanz:** Bei **jedem** Subagenten-/Worker-Einsatz sofort einen `105s`-Timer (`schedule`, `DurationSeconds: 105`, `TimerCondition: "any"` bzw. `"never"`) setzen und bis Abschluss erneuern (`KV-Cache-TTL` ca. `3–5 Min.`). Modellwechsel innerhalb einer laufenden Orchestrator-Konversation vermeiden (Cache-Miss).
 - **Vorlage & Pflichtvalidierung:** Jedes neue Scratchpad folgt exakt [`scratchpads/_template_scratchpad.md`](scratchpads/_template_scratchpad.md) (4-Schritte-Notfallkopf vor Sektion 1, exakt 5 Pflichtsektionen, gültige `Leseridentität`, secretfrei, UTF-8 ohne BOM, LF-only) und muss `validate_scratchpad.py` mit Exitcode `0` bestehen.
 
